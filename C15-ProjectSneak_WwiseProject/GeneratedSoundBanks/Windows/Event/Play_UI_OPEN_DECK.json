@@ -10,7 +10,7 @@
     "Type": "Event",
     "GUID": "{498F247F-7AB8-44D4-B570-FEDA5DDDE69A}",
     "Language": "SFX",
-    "Hash": "{BEBEDD9A-6799-5B25-0B78-BB54ECCC7E52}",
+    "Hash": "{0498A6F0-479E-427F-8F83-02614B83FF89}",
     "ObjectPath": "Play_UI_OPEN_DECK",
     "ShortName": "Play_UI_OPEN_DECK",
     "Path": "Event/Play_UI_OPEN_DECK.bnk",
@@ -43,6 +43,6 @@
     ]
    }
   ],
-  "FileHash": "{552C3A7C-2098-CF95-5A97-65B7481CEF4C}"
+  "FileHash": "{9D669268-780F-C309-1F61-F9611FCBDAA3}"
  }
 }

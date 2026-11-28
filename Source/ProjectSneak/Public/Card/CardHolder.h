@@ -28,6 +28,7 @@ public:
 	UCardHolder();
 
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UFUNCTION(BlueprintCallable, Category = "CardSystem | Deck")
 	bool HoldCard(FGuid cardId);
@@ -81,6 +82,8 @@ public:
 	bool FindCardInDeck(FGuid cardId, int& cardIndex);
 
 	void OnSwitchCharacter(EPlayerClass playerClass);
+	void RestoreDeck(const TArray<FGuid>& CardIds);
+	void RestoreOwnedPermanentDeck();
 
 	UPROPERTY(BlueprintReadOnly, Category = "CardSystem | Deck")
 	TArray<UCard*> deckCards;
@@ -94,8 +97,12 @@ public:
 	TMap<FGuid, int> cardInventory;
 
 private:
-	UCardSystem* m_cardSystem;
+	UPROPERTY(Transient)
+	TObjectPtr<UCardSystem> m_cardSystem;
+
 	EPlayerClass m_playerClass;
+
+	UCardSystem* GetReadyCardSystem();
 
 	UFUNCTION()
 	void _InitInventory();

@@ -3,6 +3,7 @@
 #include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/NetDriver.h"
+#include "Engine/PendingNetGame.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -11,6 +12,8 @@
 #include "OnlineSubsystem.h"
 #include "OnlineSubsystemUtils.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/PackageName.h"
+#include "PlayerOptionSettings.h"
 #include <Online/OnlineSessionNames.h>
 
 namespace PSSessionKeys
@@ -70,6 +73,18 @@ namespace
 
 void UPSGameInstance_AdvSessions::Init()
 {
+	if (!IsDedicatedServerInstance() && !IsRunningCommandlet())
+	{
+		// The Blueprint ReceiveInit can post menu music inside Super::Init().
+		UPSOptionsSave::LoadOptions(0).ApplyAudioVolumes();
+	}
+
+	if (GEngine)
+	{
+		GEngine->OnNetworkFailure().AddUObject(this, &UPSGameInstance_AdvSessions::HandleNetworkFailure);
+		GEngine->OnTravelFailure().AddUObject(this, &UPSGameInstance_AdvSessions::HandleTravelFailure);
+	}
+
 	Super::Init();
 
 	LogPSSessionDiagnostics(this, TEXT("Init"));
@@ -84,6 +99,39 @@ void UPSGameInstance_AdvSessions::Shutdown()
 	}
 
 	Super::Shutdown();
+}
+
+void UPSGameInstance_AdvSessions::LoadComplete(const float LoadTime, const FString& MapName)
+{
+	Super::LoadComplete(LoadTime, MapName);
+
+	const UWorld* World = GetWorld();
+	if (!IsTrackingSessionTravel() || !World || !World->GetNetDriver())
+	{
+		return;
+	}
+
+	FString LobbyMapName;
+	if (IOnlineSubsystem* OSS = GetPSSessionSubsystem(this))
+	{
+		if (IOnlineSessionPtr Sessions = OSS->GetSessionInterface())
+		{
+			if (const FNamedOnlineSession* Session = Sessions->GetNamedSession(PSSessionKeys::SessionName))
+			{
+				Session->SessionSettings.Get(PSSessionKeys::KeyMapPath, LobbyMapName);
+			}
+		}
+	}
+
+	if (!LobbyMapName.IsEmpty() && !FPackageName::GetShortName(FPackageName::ObjectPathToPackageName(LobbyMapName)).Equals(
+		FPackageName::GetShortName(UWorld::RemovePIEPrefix(MapName)), ESearchCase::IgnoreCase))
+	{
+		NotifyEnteredMatch();
+	}
+	else
+	{
+		NotifyEnteredLobby();
+	}
 }
 
 void UPSGameInstance_AdvSessions::SetPlayerSettings(int32 PlayerId, const FPlayerSetting& Settings)
@@ -240,7 +288,7 @@ bool UPSGameInstance_AdvSessions::RequestHostSession(const FHostSessionRequest& 
 	{
 		PendingHostRequest = Request;
 		DeferredAction = EDeferredSessionAction::Create;
-		return BeginDestroyCurrentSession(true);
+		return BeginDestroyCurrentSession(EDestroySessionReason::ReplaceExistingSession);
 	}
 
 	return StartCreateSession(Request);
@@ -264,7 +312,7 @@ bool UPSGameInstance_AdvSessions::RequestJoinSessionById(const FString& StableId
 	{
 		PendingJoinStableId = StableId;
 		DeferredAction = EDeferredSessionAction::Join;
-		return BeginDestroyCurrentSession(true);
+		return BeginDestroyCurrentSession(EDestroySessionReason::ReplaceExistingSession);
 	}
 
 	return StartJoinSessionById(StableId);
@@ -294,7 +342,7 @@ bool UPSGameInstance_AdvSessions::RequestDestroyCurrentSession()
 
 	DeferredAction = EDeferredSessionAction::None;
 	PendingJoinStableId.Empty();
-	return BeginDestroyCurrentSession(false);
+	return BeginDestroyCurrentSession(EDestroySessionReason::UserRequest);
 }
 
 void UPSGameInstance_AdvSessions::NotifyEnteredLobby()
@@ -399,7 +447,10 @@ bool UPSGameInstance_AdvSessions::StartCreateSession(const FHostSessionRequest& 
 	Settings.bIsLANMatch = PendingHostRequest.bIsLAN;
 	Settings.NumPublicConnections = PendingHostRequest.PublicConnections;
 	Settings.bShouldAdvertise = PendingHostRequest.bShouldAdvertise;
-	Settings.bAllowJoinInProgress = PendingHostRequest.bAllowJoinInProgress;
+	const bool bSteamLobby = !Settings.bIsLANMatch && PendingHostRequest.bUseLobbiesIfAvailable
+		&& OSS->GetSubsystemName() == FName(TEXT("Steam"));
+	// Steam uses this flag when any lobby member joins or leaves, including while the party is assembling.
+	Settings.bAllowJoinInProgress = bSteamLobby || PendingHostRequest.bAllowJoinInProgress;
 	Settings.bAllowInvites = PendingHostRequest.bAllowInvites;
 	Settings.bUsesPresence = PendingHostRequest.bUsePresence;
 	Settings.bUseLobbiesIfAvailable = PendingHostRequest.bUseLobbiesIfAvailable;
@@ -522,55 +573,78 @@ bool UPSGameInstance_AdvSessions::StartJoinSessionById(const FString& StableId)
 	return true;
 }
 
-bool UPSGameInstance_AdvSessions::BeginDestroyCurrentSession(bool bFromDeferredFlow)
+bool UPSGameInstance_AdvSessions::BeginDestroyCurrentSession(EDestroySessionReason Reason)
 {
+	const bool bRecovering = Reason == EDestroySessionReason::FailedTravel;
 	IOnlineSubsystem* OSS = GetPSSessionSubsystem(this);
 	if (!OSS)
 	{
-		LogPSSessionDiagnostics(this, TEXT("BeginDestroyCurrentSession.NoSubsystem"));
-		RaiseSessionError(EPSessionFlowError::NoSubsystem, TEXT("No online subsystem found."));
+		if (!bRecovering)
+		{
+			LogPSSessionDiagnostics(this, TEXT("BeginDestroyCurrentSession.NoSubsystem"));
+			RaiseSessionError(EPSessionFlowError::NoSubsystem, TEXT("No online subsystem found."));
+		}
 		return false;
 	}
 
 	IOnlineSessionPtr SessionInterface = OSS->GetSessionInterface();
 	if (!SessionInterface.IsValid())
 	{
-		LogPSSessionDiagnostics(this, TEXT("BeginDestroyCurrentSession.NoSessionInterface"));
-		RaiseSessionError(EPSessionFlowError::NoSessionInterface, TEXT("No online session interface found."));
+		if (!bRecovering)
+		{
+			LogPSSessionDiagnostics(this, TEXT("BeginDestroyCurrentSession.NoSessionInterface"));
+			RaiseSessionError(EPSessionFlowError::NoSessionInterface, TEXT("No online session interface found."));
+		}
 		return false;
 	}
 
-	if (!HasExistingNamedSession())
+	const EOnlineSessionState::Type ExistingState = SessionInterface->GetSessionState(PSSessionKeys::SessionName);
+	if (ExistingState == EOnlineSessionState::NoSession)
 	{
-		if (bFromDeferredFlow)
+		if (Reason == EDestroySessionReason::ReplaceExistingSession)
 		{
 			ExecuteDeferredActionIfAny();
 			return true;
 		}
 
-		RaiseSessionError(EPSessionFlowError::DestroyFailed, TEXT("No existing named session to destroy."));
+		if (!bRecovering)
+		{
+			RaiseSessionError(EPSessionFlowError::DestroyFailed, TEXT("No existing named session to destroy."));
+		}
 		return false;
 	}
 
-	ClearSessionError();
+	if (!bRecovering)
+	{
+		ClearSessionError();
+	}
 
 	DestroySessionCompleteHandle = SessionInterface->AddOnDestroySessionCompleteDelegate_Handle(
-		FOnDestroySessionCompleteDelegate::CreateUObject(this, &UPSGameInstance_AdvSessions::HandleDestroySessionComplete)
+		FOnDestroySessionCompleteDelegate::CreateUObject(this, &UPSGameInstance_AdvSessions::HandleDestroySessionComplete, Reason)
 	);
 
+	const FDelegateHandle StartedHandle = DestroySessionCompleteHandle;
 	SetFlowState(EPSessionFlowState::Destroying);
 
-	if (!SessionInterface->DestroySession(PSSessionKeys::SessionName))
+	if (ExistingState == EOnlineSessionState::Destroying || SessionInterface->DestroySession(PSSessionKeys::SessionName))
+	{
+		return true;
+	}
+
+	// Some subsystems broadcast completion inline even when DestroySession returns false.
+	if (DestroySessionCompleteHandle == StartedHandle)
 	{
 		SessionInterface->ClearOnDestroySessionCompleteDelegate_Handle(DestroySessionCompleteHandle);
 		DestroySessionCompleteHandle.Reset();
 
 		SetFlowState(EPSessionFlowState::Idle);
-		RaiseSessionError(EPSessionFlowError::DestroyFailed, TEXT("DestroySession failed to start."));
-		return false;
+		if (!bRecovering)
+		{
+			RaiseSessionError(EPSessionFlowError::DestroyFailed, TEXT("DestroySession failed to start."));
+		}
 	}
 
-	return true;
+	return false;
 }
 
 void UPSGameInstance_AdvSessions::ExecuteDeferredActionIfAny()
@@ -832,8 +906,7 @@ void UPSGameInstance_AdvSessions::HandleJoinSessionComplete(FName SessionName, E
 	FString ConnectString;
 	if (!SessionInterface->GetResolvedConnectString(PSSessionKeys::SessionName, ConnectString) || ConnectString.IsEmpty())
 	{
-		SetFlowState(EPSessionFlowState::Idle);
-		RaiseSessionError(EPSessionFlowError::NoConnectString, TEXT("Resolved connect string was empty."));
+		RecoverFromSessionTravelFailure(EPSessionFlowError::NoConnectString, TEXT("Resolved connect string was empty."));
 		return;
 	}
 
@@ -844,12 +917,16 @@ void UPSGameInstance_AdvSessions::HandleJoinSessionComplete(FName SessionName, E
 		return;
 	}
 
-	SetFlowState(EPSessionFlowState::Idle);
-	RaiseSessionError(EPSessionFlowError::TravelFailure, TEXT("No local player controller available for ClientTravel."));
+	RecoverFromSessionTravelFailure(EPSessionFlowError::TravelFailure, TEXT("No local player controller available for ClientTravel."));
 }
 
-void UPSGameInstance_AdvSessions::HandleDestroySessionComplete(FName SessionName, bool bWasSuccessful)
+void UPSGameInstance_AdvSessions::HandleDestroySessionComplete(FName SessionName, bool bWasSuccessful, EDestroySessionReason Reason)
 {
+	if (SessionName != PSSessionKeys::SessionName)
+	{
+		return;
+	}
+
 	IOnlineSubsystem* OSS = GetPSSessionSubsystem(this);
 	if (OSS)
 	{
@@ -859,6 +936,12 @@ void UPSGameInstance_AdvSessions::HandleDestroySessionComplete(FName SessionName
 		}
 	}
 	DestroySessionCompleteHandle.Reset();
+
+	if (Reason == EDestroySessionReason::FailedTravel)
+	{
+		SetFlowState(EPSessionFlowState::Idle);
+		return;
+	}
 
 	SetFlowState(EPSessionFlowState::Idle);
 
@@ -873,14 +956,77 @@ void UPSGameInstance_AdvSessions::HandleDestroySessionComplete(FName SessionName
 	ExecuteDeferredActionIfAny();
 }
 
+bool UPSGameInstance_AdvSessions::IsTrackingSessionTravel() const
+{
+	return SessionFlowState == EPSessionFlowState::Traveling
+		|| SessionFlowState == EPSessionFlowState::InLobby
+		|| SessionFlowState == EPSessionFlowState::InMatch;
+}
+
+void UPSGameInstance_AdvSessions::RecoverFromSessionTravelFailure(EPSessionFlowError Error, const FString& Message)
+{
+	// State-change listeners can read the original failure while Steam leaves the lobby.
+	LastSessionError = Error;
+	LastSessionErrorMessage = Message;
+	const EPSessionFlowState FailedState = SessionFlowState;
+	if (!BeginDestroyCurrentSession(EDestroySessionReason::FailedTravel) && SessionFlowState == FailedState)
+	{
+		SetFlowState(EPSessionFlowState::Idle);
+	}
+
+	if (LastSessionError == Error && LastSessionErrorMessage == Message)
+	{
+		OnSessionErrorRaised.Broadcast(Error, Message);
+	}
+}
+
 void UPSGameInstance_AdvSessions::HandleNetworkFailure(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& ErrorString)
 {
-	SetFlowState(EPSessionFlowState::Idle);
-	RaiseSessionError(EPSessionFlowError::NetworkFailure, ErrorString);
+	if (!IsTrackingSessionTravel())
+	{
+		return;
+	}
+
+	const UWorld* CurrentWorld = GetWorld();
+	const FWorldContext* Context = GetWorldContext();
+	const UPendingNetGame* PendingNetGame = Context ? Context->PendingNetGame.Get() : nullptr;
+	const bool bOwnPendingDriver = NetDriver && PendingNetGame && PendingNetGame->NetDriver == NetDriver;
+	const bool bOwnGameDriver = NetDriver && CurrentWorld && CurrentWorld->GetNetDriver() == NetDriver;
+	if ((World && World != CurrentWorld) || (!World && !bOwnPendingDriver)
+		|| (NetDriver && !bOwnPendingDriver && !bOwnGameDriver))
+	{
+		return;
+	}
+
+	// Only a driver startup failure should end the listen server's session.
+	if (bOwnGameDriver && NetDriver->GetNetMode() != NM_Client)
+	{
+		switch (FailureType)
+		{
+		case ENetworkFailure::NetDriverAlreadyExists:
+		case ENetworkFailure::NetDriverCreateFailure:
+		case ENetworkFailure::NetDriverListenFailure:
+			break;
+		default:
+			return;
+		}
+	}
+
+	if (World && !NetDriver && FailureType == ENetworkFailure::NetDriverCreateFailure)
+	{
+		// The engine's network failure handler cannot return to the menu without a driver.
+		GEngine->HandleDisconnect(World, nullptr);
+	}
+
+	RecoverFromSessionTravelFailure(EPSessionFlowError::NetworkFailure, ErrorString.IsEmpty() ? ENetworkFailure::ToString(FailureType) : ErrorString);
 }
 
 void UPSGameInstance_AdvSessions::HandleTravelFailure(UWorld* World, ETravelFailure::Type FailureType, const FString& ErrorString)
 {
-	SetFlowState(EPSessionFlowState::Idle);
-	RaiseSessionError(EPSessionFlowError::TravelFailure, ErrorString);
+	if (!IsTrackingSessionTravel() || !World || World != GetWorld())
+	{
+		return;
+	}
+
+	RecoverFromSessionTravelFailure(EPSessionFlowError::TravelFailure, ErrorString.IsEmpty() ? ETravelFailure::ToString(FailureType) : ErrorString);
 }

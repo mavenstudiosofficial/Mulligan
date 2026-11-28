@@ -20,6 +20,8 @@ public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
 
+	bool IsReady() const { return m_isInited; }
+
 	UFUNCTION(BlueprintPure, Category = "CardSystem")
 	int GetDeckSize() const;
 

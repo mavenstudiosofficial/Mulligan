@@ -14,8 +14,14 @@ public class ProjectSneak : ModuleRules
 			"GameplayAbilities", 
 			"GameplayTasks", 
 			"GameplayTags",
-			"AdvancedSessions"
+			"AdvancedSessions",
+			"AkAudio"
 		});
+
+		if (Target.Configuration != UnrealTargetConfiguration.Shipping && Target.Configuration != UnrealTargetConfiguration.Test)
+		{
+			PrivateDependencyModuleNames.Add("WwiseSoundEngine");
+		}
 		
 		PublicDependencyModuleNames.AddRange(new string[] 
 		{ 

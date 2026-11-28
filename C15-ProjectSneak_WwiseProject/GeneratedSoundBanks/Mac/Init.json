@@ -10,27 +10,19 @@
     "Type": "User",
     "GUID": "{701ECBBD-9C7B-4030-8CDB-749EE5D1C7B9}",
     "Language": "SFX",
-    "Hash": "{3092BECC-13F7-A9B1-3FC1-387EF28E5834}",
+    "Hash": "{DD6A0FCC-4A00-9CFC-7B6C-FA7C30942BCD}",
     "ObjectPath": "Init",
     "ShortName": "Init",
     "Path": "Init.bnk",
     "Plugins": {
-     "Custom": [
+     "ShareSets": [
       {
-       "Id": "241452960",
-       "Name": "Tencent GME Send (Custom)",
-       "ObjectPath": "\\Master-Mixer Hierarchy\\Default Work Unit\\Master Audio Bus_01\\SendAudioBus\\[Effect Slot [0]: (Tencent GME Send)]\\Tencent GME Send (Custom)",
-       "GUID": "{14C12BBB-7005-4317-BCCE-4F6B4629A730}",
-       "LibName": "Tencent GME Send",
-       "LibId": "590090771"
-      },
-      {
-       "Id": "772245983",
-       "Name": "Tencent GME Session (Custom)",
-       "ObjectPath": "\\Audio Devices\\Default Work Unit\\System\\[Effect Slot [2]: (Tencent GME Session)]\\Tencent GME Session (Custom)",
-       "GUID": "{E5C374D1-D7CC-4BF6-A97A-BFD69DE45278}",
-       "LibName": "Tencent GME Session",
-       "LibId": "590156307"
+       "Id": "1159390747",
+       "Name": "Room_Medium_Tiled",
+       "ObjectPath": "\\Effects\\Factory Effects\\RoomVerb\\Rooms\\Room_Medium_Tiled",
+       "GUID": "{0C0A3A92-A571-4FDB-AB40-ACFED04E0217}",
+       "LibName": "Wwise RoomVerb",
+       "LibId": "7733251"
       }
      ],
      "AudioDevices": [
@@ -48,54 +40,99 @@
        "ObjectPath": "\\Audio Devices\\Default Work Unit\\System",
        "GUID": "{D022B6F6-99B5-407B-A529-F0F7406C81F6}",
        "LibName": "System",
-       "LibId": "11403271",
-       "PluginRefs": {
-        "Custom": [
-         {
-          "Id": "772245983"
-         }
-        ]
-       }
+       "LibId": "11403271"
       }
      ]
     },
     "Busses": [
      {
+      "Id": "85412153",
+      "Name": "Ambience",
+      "ObjectPath": "\\Master-Mixer Hierarchy\\Music\\Master Audio Bus_01\\Ambience",
+      "GUID": "{8A9E3C2C-789D-451E-BCA5-F3D73B2DB9AB}"
+     },
+     {
       "Id": "231849611",
       "Name": "SendAudioBus",
-      "ObjectPath": "\\Master-Mixer Hierarchy\\Default Work Unit\\Master Audio Bus_01\\SendAudioBus",
-      "GUID": "{F9BCA925-1B6A-4453-8FE5-A40F39483B46}",
-      "PluginRefs": {
-       "Custom": [
-        {
-         "Id": "241452960"
-        }
-       ]
-      }
+      "ObjectPath": "\\Master-Mixer Hierarchy\\Default Work Unit\\Master Audio Bus\\SendAudioBus",
+      "GUID": "{F9BCA925-1B6A-4453-8FE5-A40F39483B46}"
+     },
+     {
+      "Id": "1069431850",
+      "Name": "Player",
+      "ObjectPath": "\\Master-Mixer Hierarchy\\Music\\Master Audio Bus_01\\Player",
+      "GUID": "{5DA8C288-ABFB-41C8-BB52-923164F29F8E}"
+     },
+     {
+      "Id": "1551306167",
+      "Name": "UI",
+      "ObjectPath": "\\Master-Mixer Hierarchy\\Music\\Master Audio Bus_01\\UI",
+      "GUID": "{FFDE5548-732E-49D9-A7AD-E5EBFEDE88F7}"
      },
      {
       "Id": "2940432316",
       "Name": "Stingers",
-      "ObjectPath": "\\Master-Mixer Hierarchy\\Music\\Master Audio Bus\\Stingers",
+      "ObjectPath": "\\Master-Mixer Hierarchy\\Music\\Master Audio Bus_01\\Stingers",
       "GUID": "{8E6185A7-C835-47FE-9FD8-99A000406E5A}"
      },
      {
       "Id": "3803692087",
       "Name": "Master Audio Bus",
-      "ObjectPath": "\\Master-Mixer Hierarchy\\Music\\Master Audio Bus",
-      "GUID": "{91FEFE38-1AD7-4171-A227-6770782C96E0}"
+      "ObjectPath": "\\Master-Mixer Hierarchy\\Default Work Unit\\Master Audio Bus",
+      "GUID": "{1514A4D8-1DA6-412A-A17E-75CA0C2149F3}"
      },
      {
       "Id": "3991942870",
       "Name": "Music",
-      "ObjectPath": "\\Master-Mixer Hierarchy\\Music\\Master Audio Bus\\Music",
+      "ObjectPath": "\\Master-Mixer Hierarchy\\Music\\Master Audio Bus_01\\Music",
       "GUID": "{DC71BD74-CEC7-4731-862D-2CF9E9183B86}"
      },
      {
       "Id": "4267419003",
       "Name": "Master Audio Bus_01",
-      "ObjectPath": "\\Master-Mixer Hierarchy\\Default Work Unit\\Master Audio Bus_01",
-      "GUID": "{1514A4D8-1DA6-412A-A17E-75CA0C2149F3}"
+      "ObjectPath": "\\Master-Mixer Hierarchy\\Music\\Master Audio Bus_01",
+      "GUID": "{91FEFE38-1AD7-4171-A227-6770782C96E0}"
+     }
+    ],
+    "AuxBusses": [
+     {
+      "Id": "2227188135",
+      "Name": "SmallRoomReverb",
+      "ObjectPath": "\\Master-Mixer Hierarchy\\Music\\Master Audio Bus_01\\SmallRoomReverb",
+      "GUID": "{56D91B1D-40E8-4E21-A294-53E442EF6B68}",
+      "PluginRefs": {
+       "ShareSets": [
+        {
+         "Id": "1159390747"
+        }
+       ]
+      }
+     }
+    ],
+    "GameParameters": [
+     {
+      "Id": "988953028",
+      "Name": "SFXVolume",
+      "ObjectPath": "\\Game Parameters\\Default Work Unit\\SFXVolume",
+      "GUID": "{6B0F13CA-E122-4CD5-855C-570B03D62665}"
+     },
+     {
+      "Id": "1204480359",
+      "Name": "AmbienceVolume",
+      "ObjectPath": "\\Game Parameters\\Default Work Unit\\AmbienceVolume",
+      "GUID": "{F0898DFE-3857-4C27-896C-3C3348B6D8D0}"
+     },
+     {
+      "Id": "2346531308",
+      "Name": "MusicVolume",
+      "ObjectPath": "\\Game Parameters\\Default Work Unit\\MusicVolume",
+      "GUID": "{3A13931C-1A95-45A8-BCF3-210B35355761}"
+     },
+     {
+      "Id": "2918011349",
+      "Name": "MasterVolume",
+      "ObjectPath": "\\Game Parameters\\Default Work Unit\\MasterVolume",
+      "GUID": "{E6CF122E-612B-43F8-9A43-07AE03FF7E21}"
      }
     ],
     "StateGroups": [
@@ -372,6 +409,58 @@
     ],
     "SwitchGroups": [
      {
+      "Id": "436743010",
+      "Name": "Character",
+      "ObjectPath": "\\Switches\\Default Work Unit\\Character",
+      "GUID": "{9F662AD8-603A-4718-94C5-2DA9057911C9}",
+      "Switches": [
+       {
+        "Id": "1008270286",
+        "Name": "Strength",
+        "ObjectPath": "\\Switches\\Default Work Unit\\Character\\Strength",
+        "GUID": "{814AC6ED-786E-4E15-93F9-872EBD2894C9}"
+       },
+       {
+        "Id": "1903017255",
+        "Name": "Strange",
+        "ObjectPath": "\\Switches\\Default Work Unit\\Character\\Strange",
+        "GUID": "{AE3718F2-D3B3-4BFB-A307-3EECAC714FEC}"
+       },
+       {
+        "Id": "2465395870",
+        "Name": "Support",
+        "ObjectPath": "\\Switches\\Default Work Unit\\Character\\Support",
+        "GUID": "{726B7066-14A8-4690-9963-C5E50937E9DE}"
+       },
+       {
+        "Id": "2884887403",
+        "Name": "Sneak",
+        "ObjectPath": "\\Switches\\Default Work Unit\\Character\\Sneak",
+        "GUID": "{A15EDEC3-1168-438E-96BB-7BD271EDCC80}"
+       }
+      ]
+     },
+     {
+      "Id": "2129636626",
+      "Name": "Movement",
+      "ObjectPath": "\\Switches\\Default Work Unit\\Movement",
+      "GUID": "{023CA147-4C48-4845-9CC8-B43786020F0D}",
+      "Switches": [
+       {
+        "Id": "1296465089",
+        "Name": "Sprint",
+        "ObjectPath": "\\Switches\\Default Work Unit\\Movement\\Sprint",
+        "GUID": "{A10E6BBE-45CA-42AA-AC40-0D3175ABC7C1}"
+       },
+       {
+        "Id": "2108779966",
+        "Name": "Walk",
+        "ObjectPath": "\\Switches\\Default Work Unit\\Movement\\Walk",
+        "GUID": "{04067C41-FDC6-4837-992D-0CDD23C3AA58}"
+       }
+      ]
+     },
+     {
       "Id": "4064446173",
       "Name": "Surface_Type",
       "ObjectPath": "\\Switches\\Default Work Unit\\Surface_Type",
@@ -394,6 +483,6 @@
     ]
    }
   ],
-  "FileHash": "{663E43C0-E6E0-FF9B-9EA3-E285DEAE1474}"
+  "FileHash": "{AAA04DCA-DEA7-0B4C-0077-2C2869C289BC}"
  }
 }

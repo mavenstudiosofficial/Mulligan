@@ -34,6 +34,7 @@ class PROJECTSNEAK_API UPSGameInstance_AdvSessions : public UAdvancedFriendsGame
 public:
 	virtual void Init() override;
 	virtual void Shutdown() override;
+	virtual void LoadComplete(const float LoadTime, const FString& MapName) override;
 
 public:
 	UPROPERTY(BlueprintReadWrite, Category = "Player Settings")
@@ -109,11 +110,18 @@ private:
 		Join
 	};
 
+	enum class EDestroySessionReason : uint8
+	{
+		UserRequest,
+		ReplaceExistingSession,
+		FailedTravel
+	};
+
 private:
 	bool StartFindSessions(const FSessionSearchRequest& Request);
 	bool StartCreateSession(const FHostSessionRequest& Request);
 	bool StartJoinSessionById(const FString& StableId);
-	bool BeginDestroyCurrentSession(bool bFromDeferredFlow);
+	bool BeginDestroyCurrentSession(EDestroySessionReason Reason);
 	void ExecuteDeferredActionIfAny();
 
 	void SetFlowState(EPSessionFlowState NewState);
@@ -130,8 +138,10 @@ private:
 	void HandleCreateSessionComplete(FName SessionName, bool bWasSuccessful);
 	void HandleFindSessionsComplete(bool bWasSuccessful);
 	void HandleJoinSessionComplete(FName SessionName, EOnJoinSessionCompleteResult::Type Result);
-	void HandleDestroySessionComplete(FName SessionName, bool bWasSuccessful);
+	void HandleDestroySessionComplete(FName SessionName, bool bWasSuccessful, EDestroySessionReason Reason);
 
+	bool IsTrackingSessionTravel() const;
+	void RecoverFromSessionTravelFailure(EPSessionFlowError Error, const FString& Message);
 	void HandleNetworkFailure(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& ErrorString);
 	void HandleTravelFailure(UWorld* World, ETravelFailure::Type FailureType, const FString& ErrorString);
 

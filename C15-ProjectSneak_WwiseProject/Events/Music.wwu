@@ -520,6 +520,16 @@
 						</Event>
 						<Event Name="PlayMusic" ID="{6CEE623F-54CA-4C39-80A7-1B3D1595684A}">
 							<ChildrenList>
+								<Action Name="" ID="{D34A3AF8-BD0C-4626-BA5C-2CB38A059981}" ShortID="583720941">
+									<PropertyList>
+										<Property Name="ActionType" Type="int16" Value="2"/>
+									</PropertyList>
+									<ReferenceList>
+										<Reference Name="Target">
+											<ObjectRef Name="Levels" ID="{010E3D7D-1B79-47BF-AF07-36EE048001DC}" WorkUnitID="{09E5CADC-7FD8-46F2-838C-329BF78013B8}"/>
+										</Reference>
+									</ReferenceList>
+								</Action>
 								<Action Name="" ID="{E06BA4B2-FAF4-42CA-9E16-7C33ECC06920}" ShortID="943449018">
 									<ReferenceList>
 										<Reference Name="Target">

@@ -218,7 +218,47 @@
 								</ObjectList>
 							</ObjectLists>
 						</Bus>
-						<Bus Name="UI" ID="{FFDE5548-732E-49D9-A7AD-E5EBFEDE88F7}"/>
+						<Bus Name="UI" ID="{FFDE5548-732E-49D9-A7AD-E5EBFEDE88F7}">
+							<ObjectLists>
+								<ObjectList Name="RTPC">
+									<Reference>
+										<Local>
+											<RTPC Name="" ID="{28732843-D57E-4814-B644-AE67309BCCE7}" ShortID="684710395">
+												<PropertyList>
+													<Property Name="PropertyName" Type="string" Value="Volume"/>
+												</PropertyList>
+												<ReferenceList>
+													<Reference Name="ControlInput">
+														<ObjectRef Name="SFXVolume" ID="{6B0F13CA-E122-4CD5-855C-570B03D62665}" WorkUnitID="{B14C0120-DA6E-4666-9A57-3F0B3B56D41C}"/>
+													</Reference>
+													<Reference Name="Curve">
+														<Custom>
+															<Curve Name="" ID="{40F98CCA-1A43-4CF7-87AD-3937D8365F2F}">
+																<PropertyList>
+																	<Property Name="Flags" Type="int32" Value="3"/>
+																</PropertyList>
+																<PointList>
+																	<Point>
+																		<XPos>0</XPos>
+																		<YPos>-200</YPos>
+																		<Flags>5</Flags>
+																	</Point>
+																	<Point>
+																		<XPos>100</XPos>
+																		<YPos>0</YPos>
+																		<Flags>37</Flags>
+																	</Point>
+																</PointList>
+															</Curve>
+														</Custom>
+													</Reference>
+												</ReferenceList>
+											</RTPC>
+										</Local>
+									</Reference>
+								</ObjectList>
+							</ObjectLists>
+						</Bus>
 					</ChildrenList>
 					<ObjectLists>
 						<ObjectList Name="RTPC">

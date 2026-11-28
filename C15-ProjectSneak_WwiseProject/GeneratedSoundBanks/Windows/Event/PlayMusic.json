@@ -10,7 +10,7 @@
     "Type": "Event",
     "GUID": "{6CEE623F-54CA-4C39-80A7-1B3D1595684A}",
     "Language": "SFX",
-    "Hash": "{952AC8A5-9C28-09B4-937C-7D7C3BD5D2E8}",
+    "Hash": "{3E3A0908-BF24-B439-442C-A6B526148F1E}",
     "ObjectPath": "PlayMusic",
     "ShortName": "PlayMusic",
     "Path": "Event/PlayMusic.bnk",
@@ -1066,6 +1066,6 @@
     ]
    }
   ],
-  "FileHash": "{A37CC452-BCAA-82F6-1471-6C943F6367BB}"
+  "FileHash": "{4A60BD50-4562-723D-6277-71769E81B92A}"
  }
 }

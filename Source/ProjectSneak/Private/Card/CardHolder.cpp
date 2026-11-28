@@ -15,17 +15,29 @@ void UCardHolder::BeginPlay()
 {
 	Super::BeginPlay();
 
-	auto gameInstance = GetWorld()->GetGameInstance();
+	if (GetReadyCardSystem())
+	{
+		return;
+	}
 
-	auto gameManager = gameInstance->GetSubsystem<UGameManager>();
-	if (gameManager->IsGameReady())
+	const UWorld* World = GetWorld();
+	const UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+	if (UGameManager* GameManager = GameInstance ? GameInstance->GetSubsystem<UGameManager>() : nullptr)
 	{
-		_InitInventory();
+		GameManager->onGameReady.AddUniqueDynamic(this, &UCardHolder::_InitInventory);
 	}
-	else
+}
+
+void UCardHolder::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	const UWorld* World = GetWorld();
+	const UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+	if (UGameManager* GameManager = GameInstance ? GameInstance->GetSubsystem<UGameManager>() : nullptr)
 	{
-		gameManager->onGameReady.AddDynamic(this, &UCardHolder::_InitInventory);
+		GameManager->onGameReady.RemoveDynamic(this, &UCardHolder::_InitInventory);
 	}
+
+	Super::EndPlay(EndPlayReason);
 }
 
 bool UCardHolder::HoldCard(FGuid cardId)
@@ -51,21 +63,33 @@ bool UCardHolder::HoldCard(FGuid cardId)
 
 void UCardHolder::_InitInventory()
 {
-	auto gameInstance = GetWorld()->GetGameInstance();
-	cardInventory = {};
-
-	m_cardSystem = gameInstance->GetSubsystem<UCardSystem>();
-	if (m_cardSystem)
+	const UWorld* World = GetWorld();
+	const UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+	UCardSystem* CardSystem = GameInstance ? GameInstance->GetSubsystem<UCardSystem>() : nullptr;
+	if (m_cardSystem || !IsValid(CardSystem) || !CardSystem->IsReady())
 	{
-		TArray<TSubclassOf<UCard>> allCards;
-		m_cardSystem->GetAllCards(allCards);
+		return;
+	}
 
-		for (auto& card : allCards)
+	TArray<TSubclassOf<UCard>> AllCards;
+	CardSystem->GetAllCards(AllCards);
+	for (const TSubclassOf<UCard>& Card : AllCards)
+	{
+		if (const UCard* DefaultCard = Card.GetDefaultObject())
 		{
-			auto defaultClass = card.GetDefaultObject();
-			cardInventory.Add(defaultClass->cardId);
+			cardInventory.FindOrAdd(DefaultCard->cardId);
 		}
 	}
+	m_cardSystem = CardSystem;
+}
+
+UCardSystem* UCardHolder::GetReadyCardSystem()
+{
+	if (!m_cardSystem)
+	{
+		_InitInventory();
+	}
+	return m_cardSystem.Get();
 }
 
 bool UCardHolder::PlayCardByIndex(int cardIndex)
@@ -174,14 +198,14 @@ bool UCardHolder::DrawCardFromDeck()
 
 TArray<int> UCardHolder::DiscardOverflow()
 {
-	int handSize = m_cardSystem->GetHandSize();
-	TArray<int> discardedIDs = {};
-
-	if (isLocked)
+	TArray<int> discardedIDs;
+	UCardSystem* CardSystem = GetReadyCardSystem();
+	if (isLocked || !CardSystem)
 	{
 		return discardedIDs;
 	}
 
+	const int handSize = CardSystem->GetHandSize();
 	if (handCards.Num() <= handSize)
 	{
 		return discardedIDs;
@@ -215,7 +239,8 @@ TArray<int> UCardHolder::DiscardOverflow()
 
 int UCardHolder::AddCardToInventory(FGuid cardId, int amount)
 {
-	auto defaultCard = m_cardSystem->GetDefaultCard(cardId);
+	UCardSystem* CardSystem = GetReadyCardSystem();
+	auto defaultCard = CardSystem ? CardSystem->GetDefaultCard(cardId) : nullptr;
 	if (!defaultCard || defaultCard->type == FCardType::Temporary)
 	{
 		return 0;
@@ -225,7 +250,7 @@ int UCardHolder::AddCardToInventory(FGuid cardId, int amount)
 
 	auto cardAmount = cardAmountPtr ? *cardAmountPtr : 0;
 	auto maxAmount = defaultCard->type == FCardType::Consumable ?
-		999999 : m_cardSystem->GetMaxInventoryAmount(defaultCard->rarity);
+		999999 : CardSystem->GetMaxInventoryAmount(defaultCard->rarity);
 
 	auto newAmount = FMath::Clamp(cardAmount + amount, 0, maxAmount);
 
@@ -243,12 +268,14 @@ int UCardHolder::AddCardToInventory(FGuid cardId, int amount)
 
 bool UCardHolder::AddCardToDeck(FGuid cardId, int& outIndex)
 {
-	if (deckCards.Num() >= m_cardSystem->GetDeckSize())
+	outIndex = INDEX_NONE;
+	UCardSystem* CardSystem = GetReadyCardSystem();
+	if (!CardSystem || deckCards.Num() >= CardSystem->GetDeckSize())
 	{
 		return false;
 	}
 
-	auto defaultCard = m_cardSystem->GetDefaultCard(cardId);
+	auto defaultCard = CardSystem->GetDefaultCard(cardId);
 	if (!defaultCard)
 	{
 		return false;
@@ -259,7 +286,7 @@ bool UCardHolder::AddCardToDeck(FGuid cardId, int& outIndex)
 		return false;
 	}
 
-	auto maxDeckAmount = m_cardSystem->GetMaxDeckAmount(defaultCard->rarity);
+	auto maxDeckAmount = CardSystem->GetMaxDeckAmount(defaultCard->rarity);
 
 	if (GetDeckAmount(defaultCard->cardId) >= maxDeckAmount)
 	{
@@ -284,6 +311,75 @@ bool UCardHolder::AddCardToDeck(FGuid cardId, int& outIndex)
 	return true;
 }
 
+void UCardHolder::RestoreDeck(const TArray<FGuid>& CardIds)
+{
+	if (!GetReadyCardSystem())
+	{
+		return;
+	}
+
+	while (!handCards.IsEmpty())
+	{
+		UCard* Card = handCards.Last();
+		if (IsValid(Card))
+		{
+			RemoveCard(Card, ERemoveType::FromHand);
+		}
+		else
+		{
+			handCards.Pop(EAllowShrinking::No);
+		}
+	}
+	while (!deckCards.IsEmpty())
+	{
+		RemoveCardFromDeck(deckCards.Num() - 1);
+	}
+	for (const FGuid& CardId : CardIds)
+	{
+		int32 Index;
+		AddCardToDeck(CardId, Index);
+	}
+}
+
+void UCardHolder::RestoreOwnedPermanentDeck()
+{
+	UCardSystem* CardSystem = GetReadyCardSystem();
+	if (!CardSystem)
+	{
+		return;
+	}
+
+	TArray<FGuid> EligibleCards;
+	for (const TPair<FGuid, int32>& Entry : cardInventory)
+	{
+		if (Entry.Value <= 0)
+		{
+			continue;
+		}
+		const UCard* Card = CardSystem->GetDefaultCard(Entry.Key);
+		if (Card && (Card->type == FCardType::Default || Card->type == FCardType::Class)
+			&& Card->classType != FCardClassType::Artifact && IsCardClassMatch(Card->classType))
+		{
+			EligibleCards.Add(Entry.Key);
+		}
+	}
+	EligibleCards.Sort();
+
+	const int32 DeckSize = CardSystem->GetDeckSize();
+	for (const FGuid& CardId : EligibleCards)
+	{
+		const int32 Copies = FMath::Min(GetInventoryAmount(CardId), DeckSize - deckCards.Num());
+		for (int32 Copy = 0; Copy < Copies; ++Copy)
+		{
+			int32 DeckIndex;
+			if (!AddCardToDeck(CardId, DeckIndex))
+			{
+				break;
+			}
+		}
+	}
+}
+
 bool UCardHolder::RemoveCardFromDeck(int cardIndex)
 {
 	if (!deckCards.IsValidIndex(cardIndex))
@@ -294,7 +390,7 @@ bool UCardHolder::RemoveCardFromDeck(int cardIndex)
 	auto holder = GetOwner();
 
 	auto card = deckCards[cardIndex];
-	if (!isLocked)
+	if (!isLocked && IsValid(card))
 	{
 		card->OnCardRemoved(holder, -1);
 	}
@@ -379,7 +475,8 @@ int UCardHolder::GetInventoryAmount(FGuid cardId)
 
 int UCardHolder::GetAvailableAmount(FGuid cardId)
 {
-	auto defaultCard = m_cardSystem->GetDefaultCard(cardId);
+	UCardSystem* CardSystem = GetReadyCardSystem();
+	auto defaultCard = CardSystem ? CardSystem->GetDefaultCard(cardId) : nullptr;
 
 	if (!defaultCard || !IsCardClassMatch(defaultCard->classType))
 	{
@@ -389,7 +486,7 @@ int UCardHolder::GetAvailableAmount(FGuid cardId)
 	int cardAmount;
 	if (defaultCard->type == FCardType::Temporary)
 	{
-		cardAmount = m_cardSystem->GetMaxDeckAmount(defaultCard->rarity);
+		cardAmount = CardSystem->GetMaxDeckAmount(defaultCard->rarity);
 	}
 	else
 	{
@@ -455,7 +552,7 @@ void UCardHolder::OnSwitchCharacter(EPlayerClass playerClass)
 	for (int i = deckCards.Num() - 1; i >= 0; i--)
 	{
 		auto card = deckCards[i];
-		if (!IsCardClassMatch(card->classType))
+		if (!IsValid(card) || !IsCardClassMatch(card->classType))
 		{
 			RemoveCardFromDeck(i);
 		}

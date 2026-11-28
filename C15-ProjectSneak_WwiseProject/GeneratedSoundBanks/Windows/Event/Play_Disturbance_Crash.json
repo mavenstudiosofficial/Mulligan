@@ -10,7 +10,7 @@
     "Type": "Event",
     "GUID": "{70159841-6C62-41B6-915E-AEE085D5296F}",
     "Language": "SFX",
-    "Hash": "{D38CAF64-DC12-605B-1840-CC80C383B8E9}",
+    "Hash": "{4E4C9980-C730-4A75-2D9C-36909E49FFB4}",
     "ObjectPath": "Play_Disturbance_Crash",
     "ShortName": "Play_Disturbance_Crash",
     "Path": "Event/Play_Disturbance_Crash.bnk",
@@ -68,6 +68,6 @@
     ]
    }
   ],
-  "FileHash": "{19BAE259-5B69-797A-8B23-41A69578B320}"
+  "FileHash": "{B7D5556E-25EF-E3F5-35E1-8A907CAAC4BC}"
  }
 }

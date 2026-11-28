@@ -1,10 +1,13 @@
 ﻿#pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/TimerHandle.h"
 #include "GameFramework/PlayerState.h"
 #include <PlayerSettingsTypes.h>
 #include <PlayerOptionSettings.h>
 #include "PSPlayerState.generated.h"
+
+class UCardHolder;
 
 /**
  * 
@@ -16,6 +19,8 @@ class PROJECTSNEAK_API APSPlayerState : public APlayerState
 	
 public:
     DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnReadyStateChanged, bool, isReady);
+
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
     UPROPERTY(BlueprintReadOnly, Category = "Player State")
     bool bIsReady = false;
@@ -54,8 +59,7 @@ public:
     void UploadPlayerSetting(const FPlayerSetting& setting);
 
     void OnSwitchCharacter(EPlayerClass playerClass);
-    void ReloadFromSave(const FPlayerSave& saveData);
-    void ReloadFromSetting(const FPlayerSetting& settingData);
+    void ReloadFromSave(const FPlayerSave& saveData, const FPlayerSetting* cachedSetting = nullptr);
 
     // Seamless travel persistence:
     virtual void CopyProperties(APlayerState* NewPlayerState) override;
@@ -73,4 +77,25 @@ public:
 
     UFUNCTION(BlueprintCallable, Category = "Player State")
     void ReloadFromOptionSettings(FPlayerOptionSettings playerOptions);
+
+private:
+    struct FPendingPlayerRestore
+    {
+        FPlayerSave Save;
+        TOptional<FPlayerSetting> Settings;
+    };
+
+    TOptional<FPendingPlayerRestore> PendingPlayerRestore;
+    FTimerHandle RestoreTimerHandle;
+    TWeakObjectPtr<UCardHolder> RestoredDeckHolder;
+    bool bIsRestoringPlayer = false;
+    bool bCanSaveEmptyPreset = false;
+
+    UFUNCTION()
+    void SchedulePendingRestore();
+
+    UFUNCTION()
+    void HandleRestorePawnSet(APlayerState* Player, APawn* NewPawn, APawn* OldPawn);
+
+    void ApplyPendingRestore();
 };

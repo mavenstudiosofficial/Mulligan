@@ -10,7 +10,7 @@
     "Type": "Event",
     "GUID": "{362D7C0E-F206-47B3-91B8-9A2F68D4D04F}",
     "Language": "SFX",
-    "Hash": "{ADC41CBA-B758-4B8E-C2F8-F8660C4A4CF4}",
+    "Hash": "{34166927-6708-101A-AED9-3AA90F5AC4D6}",
     "ObjectPath": "Play_UI_DECK_ADD_CARD",
     "ShortName": "Play_UI_DECK_ADD_CARD",
     "Path": "Event/Play_UI_DECK_ADD_CARD.bnk",
@@ -43,6 +43,6 @@
     ]
    }
   ],
-  "FileHash": "{999E0324-CA92-2122-7F7A-304B0EA0DE46}"
+  "FileHash": "{D7F4DE52-D317-EE8F-A1BE-90EEA9BC5557}"
  }
 }

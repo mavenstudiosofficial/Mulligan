@@ -11,10 +11,9 @@ void UCardSystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Collection.InitializeDependency(UGameManager::StaticClass());
 
-	auto gameInstance = GetWorld()->GetGameInstance();
-	auto gameManager = gameInstance->GetSubsystem<UGameManager>();
+	UGameManager* GameManager = GetGameInstance()->GetSubsystem<UGameManager>();
 
-	gameManager->AddPendingSystem(*this);
+	GameManager->AddPendingSystem(*this);
 
 	UPSAssetManager::LoadAssetAsync(CARD_DB_ID, false, OnLoaded(_OnDatabaseLoaded));
 }
@@ -115,14 +114,13 @@ void UCardSystem::_OnDatabaseLoaded(FGuid guid)
 
 		for (auto& item : database.cards)
 		{
-			auto defaultClass = item.GetDefaultObject();
-			m_cardDatabase.Add(defaultClass->cardId, item);
+			if (const UCard* DefaultCard = item.GetDefaultObject())
+			{
+				m_cardDatabase.Add(DefaultCard->cardId, item);
+			}
 		}
 	}
 
-	auto gameInstance = GetWorld()->GetGameInstance();
-	auto gameManager = gameInstance->GetSubsystem<UGameManager>();
-
-	gameManager->MakeSystemReady(*this);
 	m_isInited = true;
+	GetGameInstance()->GetSubsystem<UGameManager>()->MakeSystemReady(*this);
 }

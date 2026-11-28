@@ -10,7 +10,7 @@
     "Type": "Event",
     "GUID": "{03943D18-A8F2-46A7-B8FF-4520D4069BB7}",
     "Language": "SFX",
-    "Hash": "{27414752-17C8-5653-9CB9-3AA8BC1D36FA}",
+    "Hash": "{65078D85-59FD-9EEA-AA4F-EECAB706CB5A}",
     "ObjectPath": "Play_UI_OPEN_SHOP",
     "ShortName": "Play_UI_OPEN_SHOP",
     "Path": "Event/Play_UI_OPEN_SHOP.bnk",
@@ -43,6 +43,6 @@
     ]
    }
   ],
-  "FileHash": "{1B149888-14B7-F192-6AA5-2D5B2C57A941}"
+  "FileHash": "{FC0A9AAB-1606-94AD-41A7-82D3F3806B8A}"
  }
 }

@@ -18,10 +18,14 @@ struct PROJECTSNEAK_API FCharacterSave
     GENERATED_BODY()
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Character Save")
-    int32 xp;
+    int32 xp = 0;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Character Save")
     TArray<FGuid> deckPreset;
+
+    // Older saves can have an empty preset even though the player never configured one.
+    UPROPERTY()
+    bool bHasDeckPreset = false;
 };
 
 // The data saved in local
@@ -34,10 +38,10 @@ struct PROJECTSNEAK_API FPlayerSave
     EPlayerClass selectedCharacter = EPlayerClass::Default;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Player Save")
-    int32 coins; 
+    int32 coins = 0;
     
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Player Save")
-    int32 gems;
+    int32 gems = 0;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Player Save")
     TMap<FGuid, int> cardInventory;
@@ -57,4 +61,7 @@ struct PROJECTSNEAK_API FPlayerSetting
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Player Save")
     TArray<FGuid> deck;
+
+    UPROPERTY()
+    bool bIsRunDeck = false;
 };
