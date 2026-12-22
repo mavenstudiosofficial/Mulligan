@@ -99,6 +99,7 @@ void AProjectSneakCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AProjectSneakCharacter, bRunningRep);
 	DOREPLIFETIME(AProjectSneakCharacter, ReplicatedLookPitch);
+	DOREPLIFETIME(AProjectSneakCharacter, BoostedJumpVelocity);
 
 	DOREPLIFETIME(AProjectSneakCharacter, GemCount);
 	DOREPLIFETIME(AProjectSneakCharacter, CoinCount);
@@ -479,6 +480,51 @@ void AProjectSneakCharacter::ApplyNoiseDampening(float ReductionFraction, float 
 	NoiseDampeningEffects.Add(NewEffect);
 }
 
+void AProjectSneakCharacter::ApplyJumpBoost(float JumpVelocity, float DurationSeconds)
+{
+	const UWorld* World = GetWorld();
+	if (!HasAuthority() || !World || !FMath::IsFinite(JumpVelocity) || JumpVelocity <= 0.f
+		|| !FMath::IsFinite(DurationSeconds) || DurationSeconds <= 0.f)
+	{
+		return;
+	}
+	JumpBoosts.Add({ JumpVelocity, World->GetTimeSeconds() + DurationSeconds });
+	RefreshJumpBoost();
+}
+
+void AProjectSneakCharacter::RefreshJumpBoost()
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	JumpBoosts.RemoveAll([Now](const FJumpBoost& Boost) { return Boost.ExpiresAtSeconds <= Now; });
+
+	float Strongest = 0.f;
+	double NextExpiry = TNumericLimits<double>::Max();
+	for (const FJumpBoost& Boost : JumpBoosts)
+	{
+		Strongest = FMath::Max(Strongest, Boost.JumpVelocity);
+		NextExpiry = FMath::Min(NextExpiry, Boost.ExpiresAtSeconds);
+	}
+	BoostedJumpVelocity = Strongest;
+	OnRep_BoostedJumpVelocity();
+	ForceNetUpdate();
+
+	if (JumpBoosts.IsEmpty())
+	{
+		GetWorldTimerManager().ClearTimer(JumpBoostTimer);
+	}
+	else
+	{
+		GetWorldTimerManager().SetTimer(JumpBoostTimer, this, &AProjectSneakCharacter::RefreshJumpBoost,
+			FMath::Max(0.01f, static_cast<float>(NextExpiry - Now)), false);
+	}
+}
+
+void AProjectSneakCharacter::OnRep_BoostedJumpVelocity()
+{
+	const float Normal = GetClass()->GetDefaultObject<AProjectSneakCharacter>()->GetCharacterMovement()->JumpZVelocity;
+	GetCharacterMovement()->JumpZVelocity = BoostedJumpVelocity > 0.f ? BoostedJumpVelocity : Normal;
+}
+
 void AProjectSneakCharacter::AddNoise(float NoiseDelta)
 {
 	UWorld* World = GetWorld();
@@ -520,6 +566,11 @@ void AProjectSneakCharacter::FireProjectilePressed()
 
 void AProjectSneakCharacter::Server_FireProjectile_Implementation(UProjectileDefinition* Definition)
 {
+	// A guest chooses when to fire, never what. Only the equipped projectile is accepted.
+	if (!Definition || Definition != EquippedProjectileDef)
+	{
+		return;
+	}
 	SpawnProjectile_Server(Definition);
 }
 

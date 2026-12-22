@@ -144,6 +144,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Stealth|Noise")
 	void ApplyNoiseDampening(float ReductionFraction, float DurationSeconds);
 
+	/** Raises jumps for a while. Overlapping boosts each keep their own expiry. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Movement|Jump")
+	void ApplyJumpBoost(float JumpVelocity, float DurationSeconds);
+
 	/** Runs on the server when a hit removes shield, before any leftover damage reaches health. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Abilities")
 	void OnShieldLost(float ShieldLost);
@@ -174,6 +178,8 @@ private:
 	friend class FCharacterLifeStateTest;
 	friend class FCharacterSprintNoiseTest;
 	friend class FCharacterDampenTest;
+	friend class FCharacterJumpBoostTest;
+	friend class FCharacterProjectileTest;
 #endif
 	bool bDungeonClassChosen = false;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -185,6 +191,24 @@ private:
 	};
 
 	TArray<FNoiseDampening> NoiseDampeningEffects;
+
+	struct FJumpBoost
+	{
+		float JumpVelocity;
+		double ExpiresAtSeconds;
+	};
+
+	TArray<FJumpBoost> JumpBoosts;
+	FTimerHandle JumpBoostTimer;
+
+	// The owning client predicts its own jumps, so it needs the same velocity. Zero means unboosted.
+	UPROPERTY(ReplicatedUsing = OnRep_BoostedJumpVelocity)
+	float BoostedJumpVelocity = 0.f;
+
+	UFUNCTION()
+	void OnRep_BoostedJumpVelocity();
+
+	void RefreshJumpBoost();
 
 	UPROPERTY(ReplicatedUsing = OnRep_GemCount, BlueprintReadOnly, Category = "Currency", meta = (AllowPrivateAccess = "true"))
 	int32 GemCount = 0;

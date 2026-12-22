@@ -2,6 +2,7 @@
 #include "RunRoster.h"
 
 #include "Engine/Engine.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -206,6 +207,94 @@ bool FCharacterDampenTest::RunTest(const FString& Parameters)
 	World->Tick(LEVELTICK_TimeOnly, 0.06f);
 	Player->AddNoise(100.f);
 	TestEqual(TEXT("Full noise returns after both effects expire"), State->Noise, 500.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCharacterJumpBoostTest, "MulliganKeep.Gameplay.Character.JumpBoost",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FCharacterJumpBoostTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+	ON_SCOPE_EXIT
+	{
+		World->DestroyWorld(false);
+		GEngine->DestroyWorldContext(World);
+	};
+	AProjectSneakCharacter* Player = World->SpawnActor<AProjectSneakCharacter>();
+	if (!TestNotNull(TEXT("The jump fixture is ready"), Player))
+	{
+		return false;
+	}
+	const float Normal = Player->GetCharacterMovement()->JumpZVelocity;
+	auto Jump = [Player]() { return Player->GetCharacterMovement()->JumpZVelocity; };
+
+	Player->ApplyJumpBoost(1000.f, 0.10f);
+	TestEqual(TEXT("The boost applies at once"), Jump(), 1000.f);
+	TestTrue(TEXT("Its end is scheduled"), World->GetTimerManager().IsTimerActive(Player->JumpBoostTimer));
+	// Timers advance once per engine frame, so step the clock and run the scheduled refresh by hand.
+	World->Tick(LEVELTICK_TimeOnly, 0.06f);
+	Player->ApplyJumpBoost(1000.f, 0.10f);
+	World->Tick(LEVELTICK_TimeOnly, 0.06f);
+	Player->RefreshJumpBoost();
+	TestEqual(TEXT("The first copy expiring leaves the second copy active"), Jump(), 1000.f);
+	World->Tick(LEVELTICK_TimeOnly, 0.06f);
+	Player->RefreshJumpBoost();
+	TestEqual(TEXT("The character's own jump returns after the last copy"), Jump(), Normal);
+
+	Player->SetRole(ROLE_AutonomousProxy);
+	Player->ApplyJumpBoost(5000.f, 60.f);
+	TestEqual(TEXT("Clients cannot grant themselves a boost"), Jump(), Normal);
+	Player->BoostedJumpVelocity = 1000.f;
+	Player->OnRep_BoostedJumpVelocity();
+	TestEqual(TEXT("A guest predicts with the replicated velocity"), Jump(), 1000.f);
+	Player->BoostedJumpVelocity = 0.f;
+	Player->OnRep_BoostedJumpVelocity();
+	TestEqual(TEXT("A guest returns to the normal jump"), Jump(), Normal);
+	Player->SetRole(ROLE_Authority);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCharacterProjectileTest, "MulliganKeep.Gameplay.Character.EquippedProjectile",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FCharacterProjectileTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+	ON_SCOPE_EXIT
+	{
+		World->DestroyWorld(false);
+		GEngine->DestroyWorldContext(World);
+	};
+	AProjectSneakCharacter* Player = World->SpawnActor<AProjectSneakCharacter>();
+	if (!TestNotNull(TEXT("The projectile fixture is ready"), Player))
+	{
+		return false;
+	}
+	UProjectileDefinition* Equipped = NewObject<UProjectileDefinition>(Player);
+	UProjectileDefinition* Other = NewObject<UProjectileDefinition>(Player);
+	Equipped->ProjectileActorClass = AStaticMeshActor::StaticClass();
+	Other->ProjectileActorClass = AStaticMeshActor::StaticClass();
+	auto Shots = [World]()
+	{
+		int32 Count = 0;
+		for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
+		{
+			++Count;
+		}
+		return Count;
+	};
+
+	Player->Server_FireProjectile_Implementation(Other);
+	Player->Server_FireProjectile_Implementation(nullptr);
+	TestEqual(TEXT("Nothing fires with nothing equipped"), Shots(), 0);
+	Player->EquippedProjectileDef = Equipped;
+	Player->Server_FireProjectile_Implementation(Other);
+	TestEqual(TEXT("A guest cannot pick a different projectile"), Shots(), 0);
+	Player->Server_FireProjectile_Implementation(Equipped);
+	TestEqual(TEXT("The equipped projectile still fires"), Shots(), 1);
 	return true;
 }
 
