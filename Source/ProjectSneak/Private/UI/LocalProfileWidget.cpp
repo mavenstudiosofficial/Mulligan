@@ -60,7 +60,7 @@ ULocalProfileWidget::ULocalProfileWidget(const FObjectInitializer& ObjectInitial
 	: Super(ObjectInitializer)
 {
 	static ConstructorHelpers::FObjectFinder<UFont> Heading(TEXT("/Game/Art/UI/Fonts/Piedra-Regular_Font.Piedra-Regular_Font"));
-	static ConstructorHelpers::FObjectFinder<UFont> Body(TEXT("/Game/Art/UI/Fonts/Oswald-VariableFont_wght_Font.Oswald-VariableFont_wght_Font"));
+	static ConstructorHelpers::FObjectFinder<UFont> Body(TEXT("/Game/Art/UI/Fonts/Deprecated/Oswald-VariableFont_wght_Font.Oswald-VariableFont_wght_Font"));
 	static ConstructorHelpers::FObjectFinder<UTexture2D> Box(TEXT("/Game/Art/UI/Settings/Long_Blank_Box__1_.Long_Blank_Box__1_"));
 	HeadingFont = Heading.Object;
 	BodyFont = Body.Object;
