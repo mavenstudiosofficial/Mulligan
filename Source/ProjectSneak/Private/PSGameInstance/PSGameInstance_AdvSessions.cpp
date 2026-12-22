@@ -822,7 +822,8 @@ bool UPSGameInstance_AdvSessions::StartCreateSession(const FHostSessionRequest& 
 	Settings.bUseLobbiesIfAvailable = PendingHostRequest.bUseLobbiesIfAvailable;
 	Settings.bAllowJoinViaPresence = true;
 	Settings.bAllowJoinViaPresenceFriendsOnly = false;
-	Settings.BuildUniqueId = PendingHostRequest.BuildId;
+	// Searches drop rooms whose number differs from the local build.
+	Settings.BuildUniqueId = GetBuildUniqueId();
 
 	Settings.Set(PSSessionKeys::KeyBuild, PendingHostRequest.BuildId, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 	Settings.Set(PSSessionKeys::KeySessionCode, PendingHostRequest.SessionCode, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
