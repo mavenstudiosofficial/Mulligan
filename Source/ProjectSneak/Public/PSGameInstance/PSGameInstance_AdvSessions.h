@@ -139,6 +139,9 @@ private:
 	bool StartCreateSession(const FHostSessionRequest& Request);
 	bool StartJoinSessionById(const FString& StableId);
 	const FOnlineSessionSearchResult* GetJoinableResult(const FString& StableId);
+	void HandleInviteAccepted(const bool bWasSuccessful, const int32 ControllerId, FUniqueNetIdPtr UserId, const FOnlineSessionSearchResult& InviteResult);
+	bool AnswerPendingInvite(float DeltaSeconds);
+	void ShowInviteFailure(const FString& Message);
 	bool BeginDestroyCurrentSession(EDestroySessionReason Reason);
 	bool ExecuteDeferredActionIfAny();
 
@@ -152,6 +155,8 @@ private:
 	FString GetLocalHostName() const;
 
 	void BuildBrowserEntriesFromSearch(const FOnlineSessionSearch& Search);
+	FSessionBrowserEntry MakeBrowserEntry(const FOnlineSessionSearchResult& Result) const;
+	void CacheBrowserEntry(const FSessionBrowserEntry& Entry, const FOnlineSessionSearchResult& Result);
 
 	void HandleCreateSessionComplete(FName SessionName, bool bWasSuccessful);
 	void HandleFindSessionsComplete(bool bWasSuccessful);
@@ -190,6 +195,11 @@ private:
 	FHostSessionRequest PendingHostRequest;
 	FSessionSearchRequest LastSearchRequest;
 	FString PendingJoinStableId;
+	// An invite can arrive while the game is starting or another session request is finishing.
+	TOptional<FOnlineSessionSearchResult> PendingInvite;
+	double InviteDeadline = 0.0;
+	FTSTicker::FDelegateHandle InviteTicker;
+	bool bAnsweringInvite = false;
 
 	EDeferredSessionAction DeferredAction = EDeferredSessionAction::None;
 

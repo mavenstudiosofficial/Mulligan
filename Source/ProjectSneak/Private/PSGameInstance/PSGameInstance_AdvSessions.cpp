@@ -96,6 +96,17 @@ void UPSGameInstance_AdvSessions::Init()
 
 	Super::Init();
 
+	// The plugin and the Blueprint event each join on their own and skip this flow's checks and errors.
+	if (IOnlineSubsystem* OSS = GetPSSessionSubsystem(this))
+	{
+		if (const IOnlineSessionPtr Sessions = OSS->GetSessionInterface())
+		{
+			Sessions->ClearOnSessionUserInviteAcceptedDelegates(this);
+			Sessions->AddOnSessionUserInviteAcceptedDelegate_Handle(
+				FOnSessionUserInviteAcceptedDelegate::CreateUObject(this, &ThisClass::HandleInviteAccepted));
+		}
+	}
+
 	LogPSSessionDiagnostics(this, TEXT("Init"));
 }
 
@@ -104,8 +115,17 @@ void UPSGameInstance_AdvSessions::Shutdown()
 	FCoreUObjectDelegates::PostLoadMapWithWorld.RemoveAll(this);
 	FTSTicker::GetCoreTicker().RemoveTicker(RequestDeadline);
 	FTSTicker::GetCoreTicker().RemoveTicker(NoticeTicker);
+	FTSTicker::RemoveTicker(InviteTicker);
+	PendingInvite.Reset();
 	DismissDisconnectNotice();
 	ReleaseSessionCallbacks();
+	if (IOnlineSubsystem* OSS = GetPSSessionSubsystem(this))
+	{
+		if (const IOnlineSessionPtr Sessions = OSS->GetSessionInterface())
+		{
+			Sessions->ClearOnSessionUserInviteAcceptedDelegates(this);
+		}
+	}
 	ResetDestinationPublication();
 	if (GEngine)
 	{
@@ -208,6 +228,10 @@ void UPSGameInstance_AdvSessions::SetFlowState(EPSessionFlowState NewState)
 
 	const EPSessionFlowState OldState = SessionFlowState;
 	SessionFlowState = NewState;
+	if (NewState == EPSessionFlowState::Traveling)
+	{
+		bAnsweringInvite = false;
+	}
 	FTSTicker::GetCoreTicker().RemoveTicker(RequestDeadline);
 	RequestDeadline.Reset();
 	// Travel has its own network timeouts. This deadline covers missing online callbacks.
@@ -230,6 +254,65 @@ void UPSGameInstance_AdvSessions::RaiseSessionError(EPSessionFlowError Error, co
 	LastSessionError = Error;
 	LastSessionErrorMessage = Message;
 	OnSessionErrorRaised.Broadcast(Error, Message);
+	if (bAnsweringInvite)
+	{
+		ShowInviteFailure(Message);
+	}
+}
+
+void UPSGameInstance_AdvSessions::HandleInviteAccepted(const bool bWasSuccessful, const int32, FUniqueNetIdPtr, const FOnlineSessionSearchResult& InviteResult)
+{
+	if (!bWasSuccessful || !InviteResult.IsValid())
+	{
+		ShowInviteFailure(TEXT("This invite is no longer available."));
+		return;
+	}
+	// The newest invite wins.
+	PendingInvite = InviteResult;
+	InviteDeadline = FPlatformTime::Seconds() + 60.0;
+	if (AnswerPendingInvite(0.f) && !InviteTicker.IsValid())
+	{
+		InviteTicker = FTSTicker::GetCoreTicker().AddTicker(
+			FTickerDelegate::CreateUObject(this, &ThisClass::AnswerPendingInvite), 0.25f);
+	}
+}
+
+bool UPSGameInstance_AdvSessions::AnswerPendingInvite(float)
+{
+	if (PendingInvite.IsSet() && FPlatformTime::Seconds() >= InviteDeadline)
+	{
+		PendingInvite.Reset();
+		ShowInviteFailure(TEXT("Could not join from the invite. Please try again."));
+	}
+	if (PendingInvite.IsSet() && (IsSessionFlowBusy() || !GetFirstLocalPlayerController()))
+	{
+		return true;
+	}
+
+	InviteTicker.Reset();
+	if (PendingInvite.IsSet())
+	{
+		const FOnlineSessionSearchResult Invite = MoveTemp(PendingInvite.GetValue());
+		PendingInvite.Reset();
+		const FSessionBrowserEntry Entry = MakeBrowserEntry(Invite);
+		CacheBrowserEntry(Entry, Invite);
+		bAnsweringInvite = true;
+		BeginJoinRequest(Entry.StableId, false);
+	}
+	return false;
+}
+
+void UPSGameInstance_AdvSessions::ShowInviteFailure(const FString& Message)
+{
+	bAnsweringInvite = false;
+	if (GetWorld() && UGameplayStatics::GetCurrentLevelName(this) == TEXT("Lvl_StartUpMenu"))
+	{
+		QueueDisconnectNotice(Message);
+	}
+	else
+	{
+		ShowSessionNotice(Message);
+	}
 }
 
 FString UPSGameInstance_AdvSessions::GenerateSessionCode() const
@@ -946,20 +1029,59 @@ bool UPSGameInstance_AdvSessions::ExecuteDeferredActionIfAny()
 	}
 }
 
+FSessionBrowserEntry UPSGameInstance_AdvSessions::MakeBrowserEntry(const FOnlineSessionSearchResult& Result) const
+{
+	FSessionBrowserEntry Entry;
+	const FOnlineSessionSettings& Settings = Result.Session.SessionSettings;
+	Entry.StableId = Result.GetSessionIdStr();
+	Entry.HostName = Result.Session.OwningUserName;
+	Entry.PingMs = Result.PingInMs;
+	Entry.MaxPlayers = Settings.NumPublicConnections;
+	Entry.CurrentPlayers = Entry.MaxPlayers - Result.Session.NumOpenPublicConnections;
+	Entry.BuildId = Settings.BuildUniqueId;
+	Entry.FoundAtSeconds = static_cast<float>(FPlatformTime::Seconds());
+
+	Settings.Get(PSSessionKeys::KeySessionCode, Entry.SessionCode);
+	Settings.Get(PSSessionKeys::KeyHostName, Entry.HostName);
+	Settings.Get(SETTING_MAPNAME, Entry.MapName);
+	Settings.Get(PSSessionKeys::KeyMode, Entry.ModeName);
+	Settings.Get(PSSessionKeys::KeyState, Entry.SessionState);
+	Settings.Get(PSSessionKeys::KeyBuild, Entry.BuildId);
+
+	Entry.bIsSameBuild = (Entry.BuildId == LastSearchRequest.RequiredBuildId);
+	Entry.bIsJoinable = (Result.Session.NumOpenPublicConnections > 0);
+	if (Entry.SessionState.IsEmpty())
+	{
+		Entry.SessionState = TEXT("Unknown");
+	}
+	return Entry;
+}
+
+void UPSGameInstance_AdvSessions::CacheBrowserEntry(const FSessionBrowserEntry& Entry, const FOnlineSessionSearchResult& Result)
+{
+	CachedBrowserEntries.RemoveAll([&Entry](const FSessionBrowserEntry& Existing) { return Existing.StableId == Entry.StableId; });
+	CachedBrowserEntries.Add(Entry);
+
+	FOnlineSessionSearchResult JoinableResult = Result;
+	JoinableResult.Session.SessionSettings.bUsesPresence = true;
+	JoinableResult.Session.SessionSettings.bUseLobbiesIfAvailable = true;
+	JoinableResult.Session.SessionSettings.bAllowJoinViaPresence = true;
+	JoinableResult.Session.SessionSettings.bAllowJoinViaPresenceFriendsOnly = false;
+	CachedSearchResultsById.Add(Entry.StableId, JoinableResult);
+	SearchResultFoundAtById.Add(Entry.StableId, FPlatformTime::Seconds());
+}
+
 void UPSGameInstance_AdvSessions::BuildBrowserEntriesFromSearch(const FOnlineSessionSearch& Search)
 {
 	CachedBrowserEntries.Empty();
 	CachedSearchResultsById.Empty();
 	SearchResultFoundAtById.Empty();
 
-	const double Now = FPlatformTime::Seconds();
 	TSet<FString> SeenIds;
 
 	for (const FOnlineSessionSearchResult& Result : Search.SearchResults)
 	{
-		FSessionBrowserEntry Entry;
-
-		Entry.StableId = Result.GetSessionIdStr();
+		const FSessionBrowserEntry Entry = MakeBrowserEntry(Result);
 		if (Entry.StableId.IsEmpty())
 		{
 			continue;
@@ -970,28 +1092,6 @@ void UPSGameInstance_AdvSessions::BuildBrowserEntriesFromSearch(const FOnlineSes
 			continue;
 		}
 		SeenIds.Add(Entry.StableId);
-
-		Entry.HostName = Result.Session.OwningUserName;
-		Entry.PingMs = Result.PingInMs;
-		Entry.MaxPlayers = Result.Session.SessionSettings.NumPublicConnections;
-		Entry.CurrentPlayers = Entry.MaxPlayers - Result.Session.NumOpenPublicConnections;
-		Entry.BuildId = Result.Session.SessionSettings.BuildUniqueId;
-		Entry.FoundAtSeconds = static_cast<float>(Now);
-
-		Result.Session.SessionSettings.Get(PSSessionKeys::KeySessionCode, Entry.SessionCode);
-		Result.Session.SessionSettings.Get(PSSessionKeys::KeyHostName, Entry.HostName);
-		Result.Session.SessionSettings.Get(SETTING_MAPNAME, Entry.MapName);
-		Result.Session.SessionSettings.Get(PSSessionKeys::KeyMode, Entry.ModeName);
-		Result.Session.SessionSettings.Get(PSSessionKeys::KeyState, Entry.SessionState);
-		Result.Session.SessionSettings.Get(PSSessionKeys::KeyBuild, Entry.BuildId);
-
-		Entry.bIsSameBuild = (Entry.BuildId == LastSearchRequest.RequiredBuildId);
-		Entry.bIsJoinable = (Result.Session.NumOpenPublicConnections > 0);
-
-		if (Entry.SessionState.IsEmpty())
-		{
-			Entry.SessionState = TEXT("Unknown");
-		}
 
 		if (LastSearchRequest.bOnlySameBuild && !Entry.bIsSameBuild)
 		{
@@ -1008,16 +1108,7 @@ void UPSGameInstance_AdvSessions::BuildBrowserEntriesFromSearch(const FOnlineSes
 			continue;
 		}
 
-		CachedBrowserEntries.Add(Entry);
-
-		FOnlineSessionSearchResult JoinableResult = Result;
-		JoinableResult.Session.SessionSettings.bUsesPresence = true;
-		JoinableResult.Session.SessionSettings.bUseLobbiesIfAvailable = true;
-		JoinableResult.Session.SessionSettings.bAllowJoinViaPresence = true;
-		JoinableResult.Session.SessionSettings.bAllowJoinViaPresenceFriendsOnly = false;
-
-		CachedSearchResultsById.Add(Entry.StableId, JoinableResult);
-		SearchResultFoundAtById.Add(Entry.StableId, Now);
+		CacheBrowserEntry(Entry, Result);
 	}
 
 	CachedBrowserEntries.Sort([](const FSessionBrowserEntry& A, const FSessionBrowserEntry& B)
@@ -1262,6 +1353,10 @@ void UPSGameInstance_AdvSessions::RecoverFromSessionTravelFailure(EPSessionFlowE
 	if (LastSessionError == Error && LastSessionErrorMessage == Message)
 	{
 		OnSessionErrorRaised.Broadcast(Error, Message);
+	}
+	if (bAnsweringInvite)
+	{
+		ShowInviteFailure(TEXT("Could not connect to the room. Please try again."));
 	}
 }
 

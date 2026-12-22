@@ -155,6 +155,51 @@ bool FSessionRetryTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
+	{
+		// Steam invites use the same checks as the room list, and only this flow answers them.
+		TGuardValue<TArray<FSessionBrowserEntry>> Entries(Instance->CachedBrowserEntries, TArray<FSessionBrowserEntry>());
+		TGuardValue<TMap<FString, FOnlineSessionSearchResult>> Results(Instance->CachedSearchResultsById, TMap<FString, FOnlineSessionSearchResult>());
+		TGuardValue<TMap<FString, double>> Ages(Instance->SearchResultFoundAtById, TMap<FString, double>());
+		TGuardValue<int32> RequiredBuild(Instance->LastSearchRequest.RequiredBuildId, 24);
+		FOnlineSessionSearchResult Invite;
+		Invite.Session = OriginalSettings;
+		Invite.Session.NumOpenPublicConnections = 1;
+		auto Accept = [&](bool bSuccess) { Sessions->TriggerOnSessionUserInviteAcceptedDelegates(bSuccess, 0, OriginalSettings.OwningUserId, Invite); };
+
+		Instance->ClearSessionError();
+		Accept(true);
+		TestTrue(TEXT("An invite to the current room is refused by the native flow"),
+			Instance->LastSessionError == EPSessionFlowError::JoinRejected && Instance->CachedBrowserEntries.Num() == 1);
+		TestTrue(TEXT("The room survives, so no other handler joined or travelled"),
+			Sessions->GetNamedSession(SessionName) == OriginalSession && Instance->SessionFlowState == EPSessionFlowState::InLobby);
+		TestTrue(TEXT("A refused invite tells the player why"), !Instance->PendingDisconnectNotice.IsEmpty() && !Instance->bAnsweringInvite);
+
+		// From another room the same result reaches the build and capacity checks.
+		FSessionBrowserEntry Entry = Instance->MakeBrowserEntry(Invite);
+		TestFalse(TEXT("An invite from another build is recognized"), Entry.bIsSameBuild);
+		Instance->LastSearchRequest.RequiredBuildId = 23;
+		Entry = Instance->MakeBrowserEntry(Invite);
+		TestTrue(TEXT("An invite from this build is accepted"), Entry.bIsSameBuild && Entry.bIsJoinable);
+
+		Instance->DismissDisconnectNotice();
+		Instance->ClearSessionError();
+		Instance->SessionFlowState = EPSessionFlowState::Finding;
+		Accept(true);
+		TestTrue(TEXT("An invite waits while another request is finishing"),
+			Instance->PendingInvite.IsSet() && Instance->InviteTicker.IsValid() && Instance->LastSessionError == EPSessionFlowError::None);
+		Instance->SessionFlowState = EPSessionFlowState::InLobby;
+		FTSTicker::RemoveTicker(Instance->InviteTicker);
+		TestFalse(TEXT("The waiting invite is answered once"), Instance->AnswerPendingInvite(0.f));
+		TestTrue(TEXT("Nothing is left waiting"), !Instance->PendingInvite.IsSet() && !Instance->InviteTicker.IsValid()
+			&& Instance->LastSessionError == EPSessionFlowError::JoinRejected);
+
+		Instance->DismissDisconnectNotice();
+		Accept(false);
+		TestTrue(TEXT("A failed invite shows a message and leaves the room alone"),
+			!Instance->PendingDisconnectNotice.IsEmpty() && Sessions->GetNamedSession(SessionName) == OriginalSession);
+		Instance->DismissDisconnectNotice();
+		Instance->ClearSessionError();
+	}
 	World->SetNetDriver(TestDriver);
 	Instance->SessionFlowState = EPSessionFlowState::Traveling;
 	Instance->LoadComplete(0.0f, TEXT("/Game/Maps/TestDungeon"));
