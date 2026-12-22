@@ -10,6 +10,7 @@
 #include "GameplayEffectAggregator.h"
 #include "GameplayEffectExtension.h"
 #include "GameFramework/Pawn.h"
+#include "ProjectSneakCharacter.h"
 #include "PSPlayerState/PSPlayerState.h"
 
 namespace
@@ -22,6 +23,14 @@ namespace
 			{
 				State->NotifyDamageFeedback();
 			}
+		}
+	}
+
+	void NotifyShieldLost(const UAbilitySystemComponent& Target, float ShieldLost)
+	{
+		if (AProjectSneakCharacter* Player = Cast<AProjectSneakCharacter>(Target.GetAvatarActor()); Player && ShieldLost > KINDA_SMALL_NUMBER)
+		{
+			Player->OnShieldLost(ShieldLost);
 		}
 	}
 }
@@ -77,9 +86,11 @@ void USharedAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCall
 	NotifyOwningPlayerOfHit(Data.Target);
 
 	// Instant damage already debited the base. Only its deficit needs to be paid by active shields or health.
+	const float IncomingDamage = -Data.EvaluatedData.Magnitude;
 	float RemainingDamage = -Shield.GetBaseValue();
 	if (RemainingDamage <= 0.f)
 	{
+		NotifyShieldLost(Data.Target, IncomingDamage);
 		return;
 	}
 
@@ -119,6 +130,7 @@ void USharedAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCall
 		}
 	}
 
+	NotifyShieldLost(Data.Target, IncomingDamage - RemainingDamage);
 	if (RemainingDamage > 0.f)
 	{
 		// The authored overflow applies a second, health-only effect for the same hit.

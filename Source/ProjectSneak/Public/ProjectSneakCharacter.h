@@ -144,6 +144,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Stealth|Noise")
 	void ApplyNoiseDampening(float ReductionFraction, float DurationSeconds);
 
+	/** Runs on the server when a hit removes shield, before any leftover damage reaches health. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Abilities")
+	void OnShieldLost(float ShieldLost);
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectiles", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UProjectileDefinition> EquippedProjectileDef;
 
