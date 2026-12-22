@@ -9,7 +9,7 @@
 /**
  * 
  */
-UCLASS()
+UCLASS(meta = (ScriptName = "ProjectSneakStringLibrary"))
 class PROJECTSNEAK_API UStringLibrary : public UBlueprintFunctionLibrary
 {
 	GENERATED_BODY()

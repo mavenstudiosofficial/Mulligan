@@ -17,9 +17,13 @@ struct PROJECTSNEAK_API FPlayerOptionSettings
 
 public:
 	static constexpr float MaxAudioVolume = 1.0f;
+	static constexpr float MouseSensitivityScale = 1.0f / 6.25f;
+	// A new profile starts at a 1.0 gameplay look multiplier.
+	static constexpr float DefaultMouseSensitivity = 39.0625f;
 
 	void SanitizeAudioVolumes();
 	bool ApplyAudioVolumes() const;
+	float GetMouseSensitivitySliderValue() const;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Player Options")
     FIntPoint ScreenResolution = FIntPoint::ZeroValue;
@@ -27,6 +31,7 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Player Options")
     TEnumAsByte<EWindowMode::Type> WindowMode = EWindowMode::Fullscreen;
 
+    // Older saves omit this field when it matches the serialized default.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Player Options")
     float MouseSensitivity = 6.25f;
 

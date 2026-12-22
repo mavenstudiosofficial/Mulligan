@@ -21,10 +21,10 @@ struct FDefaultCardPack
 	GENERATED_BODY()
 public:
 	UPROPERTY(EditInstanceOnly, Category = "CardPack | Art")
-	UTexture2D* texture;
+	UTexture2D* texture = nullptr;
 
 	UPROPERTY(EditInstanceOnly, Category = "CardPack | BaseConfig")
-	FShopItemRarity rarity;
+	FShopItemRarity rarity = FShopItemRarity::Basic;
 
 	UPROPERTY(EditInstanceOnly, Category = "CardPack | BaseConfig")
 	int gemPrice = 10;
@@ -42,10 +42,10 @@ struct FConsumableCardPack
 	GENERATED_BODY()
 public:
 	UPROPERTY(EditInstanceOnly, Category = "CardPack | Art")
-	UTexture2D* texture;
+	UTexture2D* texture = nullptr;
 
 	UPROPERTY(EditInstanceOnly, Category = "CardPack | BaseConfig")
-	FShopItemRarity rarity;
+	FShopItemRarity rarity = FShopItemRarity::Basic;
 
 	UPROPERTY(EditInstanceOnly, Category = "CardPack | BaseConfig")
 	int goldPrice = 10;

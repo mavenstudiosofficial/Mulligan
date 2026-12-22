@@ -31,6 +31,12 @@ void FPlayerOptionSettings::SanitizeAudioVolumes()
 	EffectsVolume = SanitizeVolume(EffectsVolume, Defaults.EffectsVolume);
 }
 
+float FPlayerOptionSettings::GetMouseSensitivitySliderValue() const
+{
+	const float SavedSensitivity = FMath::IsFinite(MouseSensitivity) ? MouseSensitivity : DefaultMouseSensitivity;
+	return SavedSensitivity * MouseSensitivityScale;
+}
+
 bool FPlayerOptionSettings::ApplyAudioVolumes() const
 {
 	if (IsRunningDedicatedServer() || IsRunningCommandlet() || FApp::IsBenchmarking() || FParse::Param(FCommandLine::Get(), TEXT("nosound")))
@@ -67,18 +73,25 @@ bool FPlayerOptionSettings::ApplyAudioVolumes() const
 FPlayerOptionSettings UPSOptionsSave::LoadOptions(int32 PlayerIndex)
 {
 	FPlayerOptionSettings Options;
-	if (const UPSOptionsSave* Save = Cast<UPSOptionsSave>(UGameplayStatics::LoadGameFromSlot(OptionsSlotName, PlayerIndex)))
+	Options.MouseSensitivity = FPlayerOptionSettings::DefaultMouseSensitivity;
+	if (UGameplayStatics::DoesSaveGameExist(OptionsSlotName, PlayerIndex))
 	{
-		Options = Save->playerOptionsSettings;
-		Options.SanitizeAudioVolumes();
-	}
-	if (Options.ScreenResolution.X <= 0 || Options.ScreenResolution.Y <= 0)
-	{
-		if (const UGameUserSettings* DisplaySettings = UGameUserSettings::GetGameUserSettings())
+		if (const UPSOptionsSave* Save = Cast<UPSOptionsSave>(UGameplayStatics::LoadGameFromSlot(OptionsSlotName, PlayerIndex)))
 		{
-			Options.ScreenResolution = DisplaySettings->GetScreenResolution();
-			Options.WindowMode = DisplaySettings->GetFullscreenMode();
+			Options = Save->playerOptionsSettings;
+			Options.SanitizeAudioVolumes();
 		}
+	}
+	// Window settings are machine-wide. Read them from Unreal's display config even
+	// when a player save holds an older value (for example after Alt+Enter).
+	if (const UGameUserSettings* DisplaySettings = UGameUserSettings::GetGameUserSettings())
+	{
+		const FIntPoint Resolution = DisplaySettings->GetScreenResolution();
+		if (Resolution.X > 0 && Resolution.Y > 0)
+		{
+			Options.ScreenResolution = Resolution;
+		}
+		Options.WindowMode = DisplaySettings->GetFullscreenMode();
 	}
 	return Options;
 }

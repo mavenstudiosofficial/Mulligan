@@ -1,0 +1,35 @@
+{
+  "Name": "Keep",
+  "CookUnversioned": false,
+  "CookedCultures": ["en"],
+  "ForDistribution": true,
+  "IncludePrerequisites": false,
+  "UseIoStore": false,
+  "scripts": [
+    {
+      "script": "BuildCookRun",
+      "noP4": true,
+      "nocompile": true,
+      "nocompileeditor": true,
+      "utf8output": true,
+      "clientconfig": ["Shipping"],
+      "serverconfig": ["Shipping"],
+      "platform": ["Win64"],
+      "cmdline": {"messaging": true},
+      "addcmdline": {"sessionname": "Keep"},
+      "map": [
+        "Lvl_DungeonFloor_1", "Lvl_DungeonFloor_2", "Lvl_DungonFloor_3", "Lvl_Loading",
+        "Lvl_StartUpMenu", "SCL_Tower", "SCL_Torture", "SCL_Throne", "SCL_Kitchen",
+        "SCL_Hallway", "SCL_GreatHall", "SCL_Foyer", "SCL_END", "SCL_Courtyard",
+        "SCL_Barracks", "Lvl_Dungeon_Tutorial", "Lvl_DungeonFloor_Master"
+      ],
+      "build": true,
+      "cook": true,
+      "pak": true,
+      "iterativecooking": true,
+      "compressed": true,
+      "stage": true,
+      "package": true
+    }
+  ]
+}

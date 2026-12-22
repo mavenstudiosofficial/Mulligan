@@ -102,4 +102,10 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "Attributes")
 	FOnFloatChanged OnHealthDamaged;
+
+private:
+	bool bRoutingShieldDamageToHealth = false;
+
+	void SetRemainingShieldCapacity(UAbilitySystemComponent& Target, const FActiveGameplayEffect& Effect,
+		FGameplayTag ShieldTag, float RemainingCapacity);
 };

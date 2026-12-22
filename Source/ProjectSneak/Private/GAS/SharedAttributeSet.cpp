@@ -7,9 +7,24 @@
 #include "GameplayEffect.h"
 #include "GameplayEffectTypes.h"
 #include "GameplayTagContainer.h"
-#include "GameplayTagsManager.h"
+#include "GameplayEffectAggregator.h"
 #include "GameplayEffectExtension.h"
+#include "GameFramework/Pawn.h"
+#include "PSPlayerState/PSPlayerState.h"
 
+namespace
+{
+	void NotifyOwningPlayerOfHit(const UAbilitySystemComponent& Target)
+	{
+		if (const APawn* Pawn = Cast<APawn>(Target.GetAvatarActor()))
+		{
+			if (APSPlayerState* State = Pawn->GetPlayerState<APSPlayerState>())
+			{
+				State->NotifyDamageFeedback();
+			}
+		}
+	}
+}
 
 USharedAttributeSet::USharedAttributeSet()
 {
@@ -39,54 +54,106 @@ void USharedAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCall
 {
 	Super::PostGameplayEffectExecute(Data);
 
-	if (Data.EvaluatedData.Attribute == GetShieldAttribute() && IsValid(GetOwningAbilitySystemComponent()))
+	if (Data.EvaluatedData.ModifierOp != EGameplayModOp::AddBase || Data.EvaluatedData.Magnitude >= 0.f
+		|| !Data.Target.IsOwnerActorAuthoritative())
 	{
-		UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
+		return;
+	}
 
-		const float NewShield = Shield.GetCurrentValue();
-		float Damage = Data.EvaluatedData.Magnitude;
-
-		FGameplayTag ShieldTag = FGameplayTag::RequestGameplayTag(FName("Data.Shield"));
-		FGameplayTagContainer ShieldTagContainer;
-		ShieldTagContainer.AddTag(ShieldTag);
-		TArray< FActiveGameplayEffectHandle> ShieldHandles = ASC->GetActiveEffectsWithAllTags(ShieldTagContainer);
-
-		if (Damage < 0 && !ShieldHandles.IsEmpty()) // Shield has lowered but is still active
+	if (Data.EvaluatedData.Attribute == GetHealthAttribute())
+	{
+		if (!bRoutingShieldDamageToHealth)
 		{
-			for(FActiveGameplayEffectHandle Handle : ShieldHandles)
-			{
-				const FActiveGameplayEffect* ActiveGE = ASC->GetActiveGameplayEffect(Handle);
-				float ThisShieldValue = ActiveGE->Spec.GetSetByCallerMagnitude(ShieldTag, false);
-				if (FMath::Abs(Damage) >= ThisShieldValue) 
-				{
-					Damage += ThisShieldValue;
-					ASC->RemoveActiveGameplayEffect(Handle);
-					SetShield(0);
-				}
-				else
-				{
-					TMap<FGameplayTag, float> NewMagnitudes;
-					NewMagnitudes.Add(ShieldTag, ThisShieldValue + Damage);
-					ASC->UpdateActiveGameplayEffectSetByCallerMagnitudes(Handle, NewMagnitudes);
-				}
-
-				if (Damage >= 0)
-				{
-					break;
-				}
-			}
+			NotifyOwningPlayerOfHit(Data.Target);
 		}
-		else if (Damage < 0) 
-		{
-			OnHealthDamaged.Broadcast(Damage);
+		return;
+	}
 
-			for (FActiveGameplayEffectHandle Handle : ShieldHandles)
+	if (Data.EvaluatedData.Attribute != GetShieldAttribute())
+	{
+		return;
+	}
+
+	NotifyOwningPlayerOfHit(Data.Target);
+
+	// Instant damage already debited the base. Only its deficit needs to be paid by active shields or health.
+	float RemainingDamage = -Shield.GetBaseValue();
+	if (RemainingDamage <= 0.f)
+	{
+		return;
+	}
+
+	const FGameplayTag ShieldTag = FGameplayTag::RequestGameplayTag(TEXT("Data.Shield"));
+	const TArray<FActiveGameplayEffectHandle> ShieldHandles = Data.Target.GetActiveEffectsWithAllTags(FGameplayTagContainer(ShieldTag));
+	{
+		FScopedAggregatorOnDirtyBatch Batch;
+		SetShield(0.f);
+		for (const FActiveGameplayEffectHandle Handle : ShieldHandles)
+		{
+			const FActiveGameplayEffect* Effect = Data.Target.GetActiveGameplayEffect(Handle);
+			if (!Effect || Effect->IsPendingRemove || Effect->bIsInhibited)
 			{
-				ASC->RemoveActiveGameplayEffect(Handle);
+				continue;
 			}
-			SetShield(0);
+
+			const int32 Stacks = Effect->Spec.GetStackCount();
+			const float Capacity = Stacks * Effect->Spec.GetSetByCallerMagnitude(ShieldTag, false);
+			if (Capacity <= 0.f)
+			{
+				continue;
+			}
+
+			if (RemainingDamage < Capacity)
+			{
+				SetRemainingShieldCapacity(Data.Target, *Effect, ShieldTag, Capacity - RemainingDamage);
+				RemainingDamage = 0.f;
+				break;
+			}
+
+			RemainingDamage -= Capacity;
+			Data.Target.RemoveActiveGameplayEffect(Handle);
+			if (RemainingDamage == 0.f)
+			{
+				break;
+			}
 		}
 	}
+
+	if (RemainingDamage > 0.f)
+	{
+		// The authored overflow applies a second, health-only effect for the same hit.
+		TGuardValue<bool> RoutingDamage(bRoutingShieldDamageToHealth, true);
+		OnHealthDamaged.Broadcast(-RemainingDamage);
+	}
+}
+
+void USharedAttributeSet::SetRemainingShieldCapacity(UAbilitySystemComponent& Target, const FActiveGameplayEffect& Effect,
+	FGameplayTag ShieldTag, float RemainingCapacity)
+{
+	const FActiveGameplayEffectHandle Handle = Effect.Handle;
+	const float PerStack = RemainingCapacity / Effect.Spec.GetStackCount();
+	if (Effect.Spec.Def->StackingType != EGameplayEffectStackingType::None)
+	{
+		// Reapplication replaces the entire spec. Carry the old stacks' actual durability
+		// through that replacement, including duration-only refreshes at the stack limit.
+		FOnActiveGameplayEffectStackChange* Changes = Target.OnGameplayEffectStackChangeDelegate(Handle);
+		Changes->RemoveAll(this);
+		Changes->AddWeakLambda(this, [this, ShieldTag, RetainedPerStack = PerStack]
+			(FActiveGameplayEffectHandle ChangedHandle, int32 NewCount, int32 OldCount) mutable
+		{
+			UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
+			const FActiveGameplayEffect* Active = ASC ? ASC->GetActiveGameplayEffect(ChangedHandle) : nullptr;
+			if (!Active || NewCount <= 0 || NewCount < OldCount)
+			{
+				return;
+			}
+
+			const float Grant = Active->Spec.GetSetByCallerMagnitude(ShieldTag, false);
+			RetainedPerStack = (RetainedPerStack * OldCount + Grant * (NewCount - OldCount)) / NewCount;
+			ASC->UpdateActiveGameplayEffectSetByCallerMagnitude(ChangedHandle, ShieldTag, RetainedPerStack);
+		});
+	}
+	Target.UpdateActiveGameplayEffectSetByCallerMagnitude(Handle, ShieldTag, PerStack);
 }
 
 void USharedAttributeSet::PreAttributeChange(const FGameplayAttribute& Attribute, float& NewValue)

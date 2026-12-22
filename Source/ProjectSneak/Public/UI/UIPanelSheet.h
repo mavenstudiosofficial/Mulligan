@@ -18,7 +18,7 @@ public:
 	FGuid panelId;
 
 	UPROPERTY(EditAnywhere)
-	UUIPanel* panel;
+	UUIPanel* panel = nullptr;
 };
 
 /**

@@ -14,7 +14,10 @@ AProjectSneakGameStateBase::AProjectSneakGameStateBase()
 void AProjectSneakGameStateBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AProjectSneakGameStateBase, DungeonWater);
+	DOREPLIFETIME(AProjectSneakGameStateBase, RunFlowPhase);
 
+	DOREPLIFETIME(AProjectSneakGameStateBase, RunEndReason);
 	DOREPLIFETIME(AProjectSneakGameStateBase, Alert);
 	DOREPLIFETIME(AProjectSneakGameStateBase, Disturbance);
 	DOREPLIFETIME(AProjectSneakGameStateBase, DisturbanceBlock);
@@ -216,10 +219,6 @@ void AProjectSneakGameStateBase::AddDisturbanceBlock(int32 AddDisturbanceBlock)
 	{
 		AddDisturbanceBlock_ServerAuth(AddDisturbanceBlock);
 	}
-	else 
-	{
-		Server_UpdateDisturbanceBlock(AddDisturbanceBlock);
-	}
 }
 
 void AProjectSneakGameStateBase::AddInstability(int32 AddInstability)
@@ -227,26 +226,6 @@ void AProjectSneakGameStateBase::AddInstability(int32 AddInstability)
 	if (HasAuthority())
 	{
 		AddInstability_ServerAuth(AddInstability);
-	}
-	else
-	{
-		Server_UpdateInstability(AddInstability);
-	}
-}
-
-void AProjectSneakGameStateBase::Server_UpdateInstability_Implementation(int32 AddInstability)
-{
-	if (HasAuthority())
-	{
-		AddInstability_ServerAuth(AddInstability);
-	}
-}
-
-void AProjectSneakGameStateBase::Server_UpdateDisturbanceBlock_Implementation(int32 AddDisturbanceBlock)
-{
-	if (HasAuthority())
-	{
-		AddDisturbanceBlock_ServerAuth(AddDisturbanceBlock);
 	}
 }
 
@@ -274,6 +253,12 @@ void AProjectSneakGameStateBase::BeginPlay()
 	NoiseClient = Noise;
 	HandleNoiseChanged(NoiseClient);
 
+	if (HasAuthority() && IsDungeonRun())
+	{
+		GetWorldTimerManager().SetTimer(RunRosterTimer, this,
+			&AProjectSneakGameStateBase::RefreshRunRoster, 0.10f, true);
+	}
+
 	if (HasAuthority())
 	{
 		GetWorldTimerManager().SetTimer(
@@ -288,6 +273,8 @@ void AProjectSneakGameStateBase::BeginPlay()
 
 void AProjectSneakGameStateBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	GetWorldTimerManager().ClearTimer(RunRosterTimer);
+	ReleaseRunSummary();
 	GetWorldTimerManager().ClearTimer(NoiseBroadcastTimerHandle);
 	Super::EndPlay(EndPlayReason);
 }

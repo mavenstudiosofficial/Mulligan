@@ -1,0 +1,48 @@
+Mulligan Keep - Test Log
+22 December 2026
+
+1. Slow startup / black screen
+Launch: ProjectSneak.uproject > Launch game (project launch, not packaged Shipping build).
+Observed: Startup was slow; the screen remained black for at least 40 seconds after the window appeared.
+Context: Extra Unreal Editor instances were started while waiting, which may affect startup time.
+Status: Not yet retested with a single instance or the packaged build.
+Outcome: The main menu eventually appeared.
+
+2. Tutorial load delay
+Step: Select Tutorial from the main menu.
+Observed: The menu stayed static for about 16 seconds before the tutorial appeared, without a visible loading indicator. Unreal showed shader preparation as the scene loaded.
+
+3. Possible soft lock after missed jump
+Step: In the tutorial, move forward and jump too early at the first gap.
+Observed: Fell below the walkway facing a wall; no automatic respawn was observed for over 10 seconds. Moving backward did not return to the walkway; Escape opened the pause menu.
+Status: One attempt; not yet retested.
+
+4. Jump retests
+The first gap was missed again with an early jump. A later attempt crossed after moving forward for about two seconds before jumping. The jump timing feels tight.
+At the second gap, one jump with Zoomies fell short; on another attempt the jump input came after walking off, so that attempt does not establish that running cannot clear it.
+A later attempt crossed the second gap after playing Zoomies, running with Shift, and jumping closer to the edge.
+
+5. Chest and coins
+Beyond the second gap, right-click opened a chest once close enough. Right-clicking the visible coin piles produced yellow effects and made the piles disappear. Both lower-right counters remained at 0 immediately afterward; expected behavior is not yet verified.
+
+6. Guard encounter and death
+A guard came around the right side of the central wall and attacked. The heart became cracked; debug text reported 50 damage and a 5-second stun. A second attack landed while running through the fire-flanked arch. The view turned grayscale, and the game returned to the main menu after several seconds.
+Debug text was visible during the attacks and briefly over the main menu afterward.
+
+7. Lobby binder label
+Observed: Ready Up closed the binder and saved; entering the paw door was the ready step. User requested changing the label to centered Exit in the same font.
+
+8. Card-shop currencies
+User feedback: the two-currency display looks weird. Gem and coin icons sit flush against the left edge. Improve spacing and alignment.
+
+9. Moon Bell room lever
+After the key door, interacting with Moon Bell added its card. User expected a lever to drop for the downward route. No obvious handle was seen on the Level X / Level Y pillar; inspect and reproduce.
+
+10. Results player name
+Local Play defeat screen displayed a machine-style name. User expects the player's Steam name. This was a project launch; verify Steam availability and fallback behavior.
+
+11. Mouse sensitivity
+User reported that game sensitivity is not good and needs calibration. Direction and desired value were not specified.
+
+12. Performance warning
+In the lobby while switching characters, Unreal displayed a VSM Non-Nanite Marking Job Queue overflow warning: performance may be affected. No FPS measurement yet; this was a project launch, not Shipping.

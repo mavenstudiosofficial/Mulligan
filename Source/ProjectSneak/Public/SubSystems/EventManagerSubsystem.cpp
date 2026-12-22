@@ -70,7 +70,7 @@ void UEventManagerSubsystem::CallEvent(FName EventKey)
 
 void UEventManagerSubsystem::CallEvent(FName EventKey, const FParamBlackboard& Blackboard)
 {                 
-	UE_LOG(LogTemp, Warning, TEXT("CallEvent: %s  BP:%d  C++:%d"),
+	UE_LOG(LogTemp, Verbose, TEXT("CallEvent: %s  BP:%d  C++:%d"),
 		*EventKey.ToString(),
 		ListenerMapBP.Contains(EventKey) ? 1 : 0,
 		ListenerMap.Contains(EventKey) ? 1 : 0);

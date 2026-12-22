@@ -20,7 +20,10 @@ class USceneComponent;
 class UCameraComponent;
 class UAnimMontage;
 class USoundBase;
+class UCard;
 class UCardHolder;
+class UTimelineComponent;
+class UUserWidget;
 
 UCLASS(config = Game)
 class AProjectSneakCharacter : public ACharacter, public IAbilitySystemInterface
@@ -117,6 +120,13 @@ protected:
 
 protected:
 	virtual void SetupPlayerInputComponent(UInputComponent* InputComponent) override;
+	virtual void PawnClientRestart() override;
+	virtual void UnPossessed() override;
+
+	void ToggleLocalProfiles();
+
+	UPROPERTY(Transient)
+	TObjectPtr<class ULocalProfileWidget> LocalProfileWidget;
 
 public:
 	UCameraComponent* GetFirstPersonCameraComponent() const { return FirstPersonCameraComponent; }
@@ -131,15 +141,8 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Global")
 	void AddNoise(float AddNoise);
-
-	UFUNCTION(Server, Reliable)
-	void Server_UpdateAlert(float NewAlert);
-
-	UFUNCTION(Server, Reliable)
-	void Server_UpdateDisturbance(float NewDisturbance);
-
-	UFUNCTION(Server, Reliable)
-	void Server_UpdateNoise(float NewNoise);
+	UFUNCTION(BlueprintCallable, Category = "Stealth|Noise")
+	void ApplyNoiseDampening(float ReductionFraction, float DurationSeconds);
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectiles", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UProjectileDefinition> EquippedProjectileDef;
@@ -163,18 +166,30 @@ public:
 
 private:
 
-	static constexpr float NoiseFlushIntervalSeconds = 0.240f;
-	float PendingNoiseDeltaToFlush = 0.0f;
-	FTimerHandle NoiseFlushTimerHandle;
-
-	void FlushNoiseToServer();
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FCharacterLifeStateTest;
+	friend class FCharacterSprintNoiseTest;
+	friend class FCharacterDampenTest;
+#endif
+	bool bDungeonClassChosen = false;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	struct FNoiseDampening
+	{
+		float ReductionFraction;
+		double ExpiresAtSeconds;
+	};
+
+	TArray<FNoiseDampening> NoiseDampeningEffects;
 
 	UPROPERTY(ReplicatedUsing = OnRep_GemCount, BlueprintReadOnly, Category = "Currency", meta = (AllowPrivateAccess = "true"))
 	int32 GemCount = 0;
 
 	UPROPERTY(ReplicatedUsing = OnRep_CoinCount, BlueprintReadOnly, Category = "Currency", meta = (AllowPrivateAccess = "true"))
 	int32 CoinCount = 0;
+
+	UPROPERTY(ReplicatedUsing = OnRep_CoinCount)
+	int32 PendingRunCoins = 0;
 
 	UPROPERTY(ReplicatedUsing = OnRep_KeyCount, BlueprintReadOnly, Category = "Currency", meta = (AllowPrivateAccess = "true"))
 	int32 KeyCount = 0;
@@ -188,25 +203,25 @@ private:
 	UFUNCTION()
 	void OnRep_KeyCount();
 
+	friend class UShopSystem;
 	UFUNCTION(Server, Reliable)
-	void Server_SetGemCount(int32 Value);
-
+	void Server_RequestShopPack(int32 Sequence, bool bPayGems, int32 Price, const TArray<FGuid>& Exhausted);
+	UFUNCTION(Client, Reliable)
+	void Client_ShopOptions(int32 Sequence, const TArray<FGuid>& Cards, const TArray<int32>& Fallbacks);
 	UFUNCTION(Server, Reliable)
-	void Server_ChangeGemCount(int32 AdditionalCount);
-
-	UFUNCTION(Server, Reliable)
-	void Server_SetCoinCount(int32 Value);
-
-	UFUNCTION(Server, Reliable)
-	void Server_ChangeCoinCount(int32 AdditionalCount);
-
-	UFUNCTION(Server, Reliable)
-	void Server_ChangeKeyCount(int32 AdditionalCount);
+	void Server_SelectShopReward(int32 Sequence, int32 Slot);
+	UFUNCTION(Client, Reliable)
+	void Client_ShopReceipt(int32 Sequence, int32 Slot, int32 Coins, int32 Gems);
 
 	UPROPERTY(EditDefaultsOnly, Category = "Death")
 	TSubclassOf<class AProjectSneakCharacter> OtherLifeState;
 
+	bool bSwappingLifeState = false;
+
 public:
+
+	UFUNCTION(BlueprintPure, Category = "Interaction")
+	bool CanStartServerInteraction(AActor* Target, float Reach) const;
 
 	UFUNCTION(BlueprintCallable, Category = "Currency")
 	void SetGemCount(int32 value);
@@ -219,13 +234,31 @@ public:
 	void SetCoinCount(int32 value);
 	UFUNCTION(BlueprintCallable, Category = "Currency")
 	void ChangeCoinCount(int32 AdditionalCount);
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Currency")
+	void CollectRunCoins(int32 AdditionalCount);
 	UFUNCTION(BlueprintCallable, Category = "Currency")
 	int32 GetCoinCount();
+	int32 GetBankedCoinCount() const { return CoinCount; }
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Run")
+	void RecordRunArtifactPickup(TSubclassOf<UCard> CardClass);
+
+	UFUNCTION(BlueprintPure, Category = "Run")
+	bool CanExtractWithRunArtifact() const;
+
+	bool ForgetRunArtifact(const UCard& Card);
 
 	UFUNCTION(BlueprintCallable, Category = "Currency")
 	void ChangeKeyCount(int32 AdditionalCount);
 	UFUNCTION(BlueprintCallable, Category = "Currency")
 	int32 GetKeyCount();
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Interaction")
+	static void StartPipeTravel(AActor* Traveler, FTransform Destination,
+		TSubclassOf<UGameplayEffect> Stun, TSubclassOf<UUserWidget> Transition);
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Interaction")
+	void ShowLockedDoorFeedback(UTimelineComponent* Wiggle);
 
 	UFUNCTION(BlueprintCallable)
 	void SwapLifeState(APlayerController* player);
@@ -234,9 +267,31 @@ public:
 	TSubclassOf<UGameplayEffect> DefaultAttributesEffect;
 
 private:
+	friend class APSPlayerState;
+	friend struct FRunRosterCheckpoint;
+	friend class UCardHolder;
+	UFUNCTION(Client, Reliable)
+	void ClientPlayLockWiggle(AActor* Door, FName TimelineName);
+
+	UFUNCTION(Client, Reliable)
+	void ClientShowPipeTransition(TSubclassOf<UUserWidget> Transition);
+
+	FTimerHandle PipeTravelTimer;
+	FTimerHandle PipeOverlayTimer;
+	FActiveGameplayEffectHandle PipeStun;
+	UPROPERTY(Transient)
+	TObjectPtr<UUserWidget> PipeOverlay;
+	void ClearPipeOverlay();
+	void FinishPipeTravel();
+	void ApplySettledRunWallet(int32 Coins, int32 Gems);
+
+	UFUNCTION(Server, Reliable)
+	void ServerForgetRunArtifact(TSubclassOf<UCard> CardClass);
+
+	TMap<FGuid, int32> RunArtifactCards;
+
 	void OnMoveSpeedChanged(const FOnAttributeChangeData& Data);
 
-	void OnSpeedMultiplierTagChanged(const FGameplayTag Tag, int32 NewCount);
 
 public:
 	UFUNCTION(BlueprintCallable, Category = "GAS")
@@ -262,6 +317,7 @@ protected:
 public:
 	UFUNCTION(BlueprintCallable, Category = Input)
 	void SetMouseSensitivity(float Value);
+	bool CloseLocalProfilePicker();
 
 protected:
 	UPROPERTY(BlueprintReadOnly, Category = "Input|Control")

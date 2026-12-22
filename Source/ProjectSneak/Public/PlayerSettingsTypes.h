@@ -43,6 +43,10 @@ struct PROJECTSNEAK_API FPlayerSave
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Player Save")
     int32 gems = 0;
 
+    // Saved with the balance so reconnecting to a settled run cannot pay it twice.
+    UPROPERTY()
+    TArray<FGuid> SettledRunIds;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Player Save")
     TMap<FGuid, int> cardInventory;
 

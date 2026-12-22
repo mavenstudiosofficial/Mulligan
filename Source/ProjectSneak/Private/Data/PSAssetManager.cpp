@@ -87,13 +87,18 @@ void UPSAssetManager::IncreaseRefCount(const FGuid& guid)
 
 void UPSAssetManager::DecreaseRefCount(const FGuid& guid)
 {
-	UE_LOG(LogPSAssetManager, Display, TEXT("Asset ref decrease %s"), *guid.ToString());
-
-	auto& assetManager = UPSAssetManager::Get();
-
-	auto assetInfo = assetManager.m_assetInfo.Find(guid);
-	if (assetInfo)
+	// References can be destroyed during UObject shutdown after the engine releases its asset manager.
+	if (IsEngineExitRequested())
 	{
-		assetInfo->refCount--;
+		return;
+	}
+
+	if (UPSAssetManager* AssetManager = Cast<UPSAssetManager>(UAssetManager::GetIfInitialized()))
+	{
+		UE_LOG(LogPSAssetManager, Display, TEXT("Asset ref decrease %s"), *guid.ToString());
+		if (AssetInfo* Info = AssetManager->m_assetInfo.Find(guid))
+		{
+			--Info->refCount;
+		}
 	}
 }

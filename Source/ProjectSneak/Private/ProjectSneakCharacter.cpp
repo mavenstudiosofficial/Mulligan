@@ -1,19 +1,30 @@
 ﻿// Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "ProjectSneakCharacter.h"
+#include "Recovery/ArtifactRecovery.h"
 #include "Projectile/ProjectSneakProjectile.h"
 #include "ProjectileDefinition/ProjectileConfigurable.h"
 #include "Animation/AnimInstance.h"
 #include "Card/CardHolder.h"
+#include "PSGameState/ProjectSneakGameStateBase.h"
 #include "PSPlayerState/PSPlayerState.h"
 #include "Camera/CameraComponent.h"
+#include "Components/InputComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/TimelineComponent.h"
+#include "GameplayCueNotify_Actor.h"
+#include "Engine/LocalPlayer.h"
 #include "GameplayTagsManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Kismet/GameplayStatics.h"
+#include "PlayerOptionSettings.h"
 #include "SubSystems/UDifficultySubsystem.h"
+#include "TimerManager.h"
+#include "UI/LocalProfileWidget.h"
+#include "UObject/UnrealType.h"
 #include "ProjectSneak/Public/GAS/SharedAttributeSet.h"
 
 //////////////////////////////////////////////////////////////////////////
@@ -44,35 +55,26 @@ void AProjectSneakCharacter::BeginPlay()
 	// Call the base class  
 	Super::BeginPlay();
 
-	//Add Input Mapping Context
-	if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
-	{
-		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PlayerController->GetLocalPlayer()))
-		{
-			Subsystem->AddMappingContext(DefaultMappingContext, 0);
-		}
-	}
-
 	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 	{
 		BaseWalkSpeed = MoveComp->MaxWalkSpeed;
 	}
 
 	if (AbilitySystemComponent && HasAuthority()) {
-		FGameplayEffectContextHandle Context = AbilitySystemComponent->MakeEffectContext();
-		Context.AddSourceObject(this);
+		if (const UGameplayEffect* Effect = DefaultAttributesEffect.GetDefaultObject())
+		{
+			FGameplayEffectContextHandle Context = AbilitySystemComponent->MakeEffectContext();
+			Context.AddSourceObject(this);
+			AbilitySystemComponent->ApplyGameplayEffectToSelf(Effect, 1.0f, Context);
+		}
 
-		AbilitySystemComponent->ApplyGameplayEffectToSelf(
-			DefaultAttributesEffect.GetDefaultObject(),
-			1.0f,
-			Context
-		);
-
+	}
+	if (AbilitySystemComponent)
+	{
 		AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(USharedAttributeSet::GetSpeedMultiplierAttribute())
 			.AddUObject(this, &AProjectSneakCharacter::OnMoveSpeedChanged);
 
-		AbilitySystemComponent->RegisterGameplayTagEvent(FGameplayTag::RequestGameplayTag(FName("Data.SpeedMultiplier")), EGameplayTagEventType::NewOrRemoved)
-			.AddUObject(this, &AProjectSneakCharacter::OnSpeedMultiplierTagChanged);
+		ApplyRunSpeed(bRunning);
 	}
 }
 
@@ -81,7 +83,7 @@ void AProjectSneakCharacter::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	// Noise generation while *actually moving* and running
-	if (bRunning)
+	if (HasAuthority() && bRunning)
 	{
 		const float Speed2D = GetVelocity().Size2D();
 		if (Speed2D > 5.0f) // small deadzone so standing still doesn't spam noise
@@ -100,6 +102,7 @@ void AProjectSneakCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 
 	DOREPLIFETIME(AProjectSneakCharacter, GemCount);
 	DOREPLIFETIME(AProjectSneakCharacter, CoinCount);
+	DOREPLIFETIME(AProjectSneakCharacter, PendingRunCoins);
 	DOREPLIFETIME(AProjectSneakCharacter, KeyCount);
 }
 
@@ -128,22 +131,41 @@ float AProjectSneakCharacter::GetMaxWalkSpeed()
 
 void AProjectSneakCharacter::RequestSwitchCharacter_Implementation(EPlayerClass character)
 {
-	this->SwitchCharacter(character);
+	if (character > EPlayerClass::Enforcer || FRunRosterCheckpoint::IsGhost(*this))
+	{
+		return;
+	}
+	const auto* State = GetWorld()->GetGameState<AProjectSneakGameStateBase>();
+	if (State && State->IsDungeonRun())
+	{
+		// The owning profile supplies its initial class once during possession.
+		if (bDungeonClassChosen || GetGameTimeSinceCreation() > 5.f || State->IsRunRewardFinalized())
+		{
+			return;
+		}
+		bDungeonClassChosen = true;
+	}
+	SwitchCharacter(character);
 }
 
 void AProjectSneakCharacter::SwitchCharacter_Implementation(EPlayerClass character)
 {
-	characterClass = character;
-	auto cardHolder = this->GetComponentByClass<UCardHolder>();
-	if (cardHolder)
+	if (character > EPlayerClass::Enforcer)
 	{
-		cardHolder->OnSwitchCharacter(character);
+		return;
 	}
 
-	auto playerState = Cast<APSPlayerState>(this->GetPlayerState());
-	if (playerState)
+	if (APSPlayerState* State = GetPlayerState<APSPlayerState>())
 	{
-		playerState->OnSwitchCharacter(character);
+		State->OnSwitchCharacter(*this, character);
+	}
+	else
+	{
+		characterClass = character;
+		if (UCardHolder* CardHolder = GetComponentByClass<UCardHolder>())
+		{
+			CardHolder->OnSwitchCharacter(character);
+		}
 	}
 
 	OnSwitchCharacter(character);
@@ -252,6 +274,12 @@ void AProjectSneakCharacter::OnMovementBlockedTagChanged(const FGameplayTag Tag,
 
 void AProjectSneakCharacter::SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent)
 {
+	if (GetNetMode() == NM_Standalone && UGameplayStatics::GetCurrentLevelName(this) == TEXT("Lvl_TutoHub"))
+	{
+		PlayerInputComponent->BindKey(EKeys::F8, IE_Pressed, this, &ThisClass::ToggleLocalProfiles);
+		PlayerInputComponent->BindKey(EKeys::Gamepad_RightThumbstick, IE_Pressed, this, &ThisClass::ToggleLocalProfiles);
+	}
+
 	// Set up action bindings
 	if (UEnhancedInputComponent* EnhancedInputComponent = CastChecked<UEnhancedInputComponent>(PlayerInputComponent))
 	{
@@ -270,6 +298,75 @@ void AProjectSneakCharacter::SetupPlayerInputComponent(class UInputComponent* Pl
 		//Looking
 		EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &AProjectSneakCharacter::Look);
 	}
+}
+
+void AProjectSneakCharacter::PawnClientRestart()
+{
+	Super::PawnClientRestart();
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	const ULocalPlayer* LocalPlayer = PlayerController ? PlayerController->GetLocalPlayer() : nullptr;
+	if (!LocalPlayer)
+	{
+		return;
+	}
+	if (UEnhancedInputLocalPlayerSubsystem* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(LocalPlayer);
+		Input && DefaultMappingContext && !Input->HasMappingContext(DefaultMappingContext))
+	{
+		Input->AddMappingContext(DefaultMappingContext, 0);
+	}
+	const FPlayerOptionSettings Options = UPSOptionsSave::LoadOptions(LocalPlayer->GetControllerId());
+	SetMouseSensitivity(Options.GetMouseSensitivitySliderValue());
+	if (APSPlayerState* State = PlayerController->GetPlayerState<APSPlayerState>())
+	{
+		State->RestoreOwningClientDeck();
+	}
+
+	if (!LocalProfileWidget
+		&& GetNetMode() == NM_Standalone && UGameplayStatics::GetCurrentLevelName(this) == TEXT("Lvl_TutoHub"))
+	{
+		LocalProfileWidget = CreateWidget<ULocalProfileWidget>(PlayerController);
+		if (LocalProfileWidget)
+		{
+			LocalProfileWidget->AddToPlayerScreen(90);
+		}
+	}
+}
+
+void AProjectSneakCharacter::UnPossessed()
+{
+	// Death can replace the pawn before the owning client plays its death cards.
+	if (HasAuthority() && !RunArtifactCards.IsEmpty() && GetWorld())
+	{
+		RunArtifactCards.Reset();
+		if (UArtifactRecovery* Recovery = GetWorld()->GetSubsystem<UArtifactRecovery>())
+		{
+			Recovery->ForgetPickup(*this, true);
+		}
+	}
+	if (LocalProfileWidget)
+	{
+		LocalProfileWidget->RemoveFromParent();
+		LocalProfileWidget = nullptr;
+	}
+	Super::UnPossessed();
+}
+
+void AProjectSneakCharacter::ToggleLocalProfiles()
+{
+	if (LocalProfileWidget)
+	{
+		LocalProfileWidget->Toggle();
+	}
+}
+
+bool AProjectSneakCharacter::CloseLocalProfilePicker()
+{
+	if (!LocalProfileWidget || !LocalProfileWidget->IsPickerOpen())
+	{
+		return false;
+	}
+	LocalProfileWidget->Toggle();
+	return true;
 }
 
 UAbilitySystemComponent* AProjectSneakCharacter::GetAbilitySystemComponent() const
@@ -344,10 +441,7 @@ void AProjectSneakCharacter::AddAlert(float NewAlert)
 		{
 			DifficultySubsystem->AddAlert(NewAlert);
 		}
-		return;
 	}
-
-	Server_UpdateAlert(NewAlert);
 }
 
 void AProjectSneakCharacter::AddDisturbance(float NewDisturbance)
@@ -358,62 +452,54 @@ void AProjectSneakCharacter::AddDisturbance(float NewDisturbance)
 		{
 			DifficultySubsystem->AddDisturbance(NewDisturbance);
 		}
+	}
+}
+
+void AProjectSneakCharacter::ApplyNoiseDampening(float ReductionFraction, float DurationSeconds)
+{
+	if (!HasAuthority())
+	{
 		return;
 	}
 
-	Server_UpdateDisturbance(NewDisturbance);
+	const UWorld* World = GetWorld();
+	if (!World || !FMath::IsFinite(ReductionFraction) || ReductionFraction <= 0.f
+		|| !FMath::IsFinite(DurationSeconds) || DurationSeconds <= 0.f)
+	{
+		return;
+	}
+
+	const double Now = World->GetTimeSeconds();
+	const FNoiseDampening NewEffect{FMath::Min(ReductionFraction, 1.f), Now + DurationSeconds};
+	NoiseDampeningEffects.RemoveAll([Now, NewEffect](const FNoiseDampening& Effect)
+	{
+		return Effect.ExpiresAtSeconds <= Now || (Effect.ReductionFraction <= NewEffect.ReductionFraction
+			&& Effect.ExpiresAtSeconds <= NewEffect.ExpiresAtSeconds);
+	});
+	NoiseDampeningEffects.Add(NewEffect);
 }
 
-void AProjectSneakCharacter::AddNoise(float AddNoise)
+void AProjectSneakCharacter::AddNoise(float NoiseDelta)
 {
-	if (AddNoise <= 0.0f) return;
-
-	// Server applies immediately.
-	if (HasAuthority())
+	UWorld* World = GetWorld();
+	if (!HasAuthority() || !World || !FMath::IsFinite(NoiseDelta) || NoiseDelta <= 0.f)
 	{
-		if (UDifficultySubsystem* DifficultySubsystem = GetWorld()->GetSubsystem<UDifficultySubsystem>())
+		return;
+	}
+
+	float Reduction = 0.f;
+	const double Now = World->GetTimeSeconds();
+	// Keep each card's expiry so a shorter effect cannot extend another card's reduction.
+	for (const FNoiseDampening& Effect : NoiseDampeningEffects)
+	{
+		if (Effect.ExpiresAtSeconds > Now)
 		{
-			DifficultySubsystem->AddNoise(AddNoise);
+			Reduction = FMath::Max(Reduction, Effect.ReductionFraction);
 		}
-		return;
 	}
-
-	// Client: batch small deltas and send every 240ms.
-	PendingNoiseDeltaToFlush += AddNoise;
-
-	if (!GetWorldTimerManager().IsTimerActive(NoiseFlushTimerHandle))
+	if (UDifficultySubsystem* DifficultySubsystem = World->GetSubsystem<UDifficultySubsystem>())
 	{
-		GetWorldTimerManager().SetTimer(
-			NoiseFlushTimerHandle,
-			this,
-			&AProjectSneakCharacter::FlushNoiseToServer,
-			NoiseFlushIntervalSeconds,
-			true
-		);
-	}
-}
-
-void AProjectSneakCharacter::Server_UpdateAlert_Implementation(float NewAlert)
-{
-	if (UDifficultySubsystem* DifficultySubsystem = GetWorld()->GetSubsystem<UDifficultySubsystem>())
-	{
-		DifficultySubsystem->AddAlert(NewAlert);
-	}
-}
-
-void AProjectSneakCharacter::Server_UpdateDisturbance_Implementation(float NewDisturbance)
-{
-	if (UDifficultySubsystem* DifficultySubsystem = GetWorld()->GetSubsystem<UDifficultySubsystem>())
-	{
-		DifficultySubsystem->AddDisturbance(NewDisturbance);
-	}
-}
-
-void AProjectSneakCharacter::Server_UpdateNoise_Implementation(float NewNoise)
-{
-	if (UDifficultySubsystem* DifficultySubsystem = GetWorld()->GetSubsystem<UDifficultySubsystem>())
-	{
-		DifficultySubsystem->AddNoise(NewNoise);
+		DifficultySubsystem->AddNoise(NoiseDelta * (1.f - Reduction));
 	}
 }
 
@@ -477,26 +563,22 @@ void AProjectSneakCharacter::SetGemCount(int32 value)
 {
 	if (HasAuthority())
 	{
-		GemCount = value;
+		GemCount = FMath::Max(0, value);
 		OnRep_GemCount();
 		ForceNetUpdate();
 		return;
 	}
-
-	Server_SetGemCount(value);
 }
 
 void AProjectSneakCharacter::ChangeGemCount(int32 AdditionalCount)
 {
 	if (HasAuthority())
 	{
-		GemCount += AdditionalCount;
+		GemCount = static_cast<int32>(FMath::Clamp<int64>(int64(GemCount) + AdditionalCount, 0, MAX_int32));
 		OnRep_GemCount();
 		ForceNetUpdate();
 		return;
 	}
-
-	Server_ChangeGemCount(AdditionalCount);
 }
 
 int32 AProjectSneakCharacter::GetGemCount()
@@ -508,44 +590,84 @@ void AProjectSneakCharacter::SetCoinCount(int32 value)
 {
 	if (HasAuthority())
 	{
-		CoinCount = value;
+		CoinCount = FMath::Max(0, value);
 		OnRep_CoinCount();
 		ForceNetUpdate();
 		return;
 	}
-
-	Server_SetCoinCount(value);
 }
 
 void AProjectSneakCharacter::ChangeCoinCount(int32 AdditionalCount)
 {
 	if (HasAuthority())
 	{
-		CoinCount += AdditionalCount;
+		CoinCount = static_cast<int32>(FMath::Clamp<int64>(int64(CoinCount) + AdditionalCount, 0, MAX_int32));
 		OnRep_CoinCount();
 		ForceNetUpdate();
 		return;
 	}
+}
 
-	Server_ChangeCoinCount(AdditionalCount);
+void AProjectSneakCharacter::CollectRunCoins(int32 AdditionalCount)
+{
+	if (!HasAuthority() || AdditionalCount <= 0)
+	{
+		return;
+	}
+
+	AProjectSneakGameStateBase* State = GetWorld()->GetGameState<AProjectSneakGameStateBase>();
+	if (State && State->IsDungeonRun())
+	{
+		APSPlayerState* SneakState = GetPlayerState<APSPlayerState>();
+		if (!SneakState || State->IsRunRewardFinalized())
+		{
+			return;
+		}
+		PendingRunCoins = State->CollectRunCoins(*SneakState, AdditionalCount);
+	}
+	else if (UGameplayStatics::GetCurrentLevelName(this) == TEXT("Lvl_Dungeon_Tutorial"))
+	{
+		// Practice loot is visible on top of the local bank, but has no run payout.
+		PendingRunCoins = static_cast<int32>(FMath::Min<int64>(int64(PendingRunCoins) + AdditionalCount, MAX_int32));
+	}
+	else
+	{
+		ChangeCoinCount(AdditionalCount);
+		return;
+	}
+	OnRep_CoinCount();
+	ForceNetUpdate();
+}
+
+void AProjectSneakCharacter::ApplySettledRunWallet(int32 Coins, int32 Gems)
+{
+	CoinCount = Coins;
+	GemCount = Gems;
+	PendingRunCoins = 0;
+	OnRep_CoinCount();
+	OnRep_GemCount();
+	if (HasAuthority())
+	{
+		ForceNetUpdate();
+	}
 }
 
 int32 AProjectSneakCharacter::GetCoinCount()
 {
-	return CoinCount;
+	const APSPlayerState* State = GetPlayerState<APSPlayerState>();
+	const int32 Bank = State ? State->GetLocalBankOr(CoinCount) : CoinCount;
+	return static_cast<int32>(FMath::Min<int64>(int64(Bank) + PendingRunCoins, MAX_int32));
 }
 
 void AProjectSneakCharacter::ChangeKeyCount(int32 AdditionalCount)
 {
 	if (HasAuthority())
 	{
-		KeyCount += AdditionalCount;
+		KeyCount = static_cast<int32>(FMath::Clamp<int64>(int64(KeyCount) + AdditionalCount, 0, MAX_int32));
 		OnRep_KeyCount();
 		ForceNetUpdate();
 		return;
 	}
-
-	Server_ChangeKeyCount(AdditionalCount);
 }
 
 int32 AProjectSneakCharacter::GetKeyCount()
@@ -553,49 +675,35 @@ int32 AProjectSneakCharacter::GetKeyCount()
 	return KeyCount;
 }
 
-void AProjectSneakCharacter::Server_SetGemCount_Implementation(int32 Value)
+namespace
 {
-	GemCount = Value;
-	OnRep_GemCount();
-	ForceNetUpdate();
-}
-
-void AProjectSneakCharacter::Server_ChangeGemCount_Implementation(int32 AdditionalCount)
-{
-	GemCount += AdditionalCount;
-	OnRep_GemCount();
-	ForceNetUpdate();
-}
-
-void AProjectSneakCharacter::Server_SetCoinCount_Implementation(int32 Value)
-{
-	CoinCount = Value;
-	OnRep_CoinCount();
-	ForceNetUpdate();
-}
-
-void AProjectSneakCharacter::Server_ChangeCoinCount_Implementation(int32 AdditionalCount)
-{
-	CoinCount += AdditionalCount;
-	OnRep_CoinCount();
-	ForceNetUpdate();
-}
-
-void AProjectSneakCharacter::Server_ChangeKeyCount_Implementation(int32 AdditionalCount)
-{
-	KeyCount += AdditionalCount;
-	OnRep_KeyCount();
-	ForceNetUpdate();
+	// The authored pickup updates the panel itself. Restoring a profile or granting
+	// practice coins directly doesn't run that Blueprint, so use the same HUD events.
+	void UpdatePracticeCounter(AProjectSneakCharacter& Pawn, FName EventName, int32 Value)
+	{
+		APlayerController* PC = Cast<APlayerController>(Pawn.GetController());
+		if (!PC || !PC->IsLocalController() || PC->GetPawn() != &Pawn
+			|| UGameplayStatics::GetCurrentLevelName(&Pawn) != TEXT("Lvl_Dungeon_Tutorial"))
+		{
+			return;
+		}
+		UFunction* Event = PC->FindFunction(EventName);
+		if (Event && Event->NumParms == 1 && Event->ParmsSize == sizeof(Value)
+			&& CastField<FIntProperty>(Event->ChildProperties))
+		{
+			PC->ProcessEvent(Event, &Value);
+		}
+	}
 }
 
 void AProjectSneakCharacter::OnRep_GemCount()
 {
-	
+	UpdatePracticeCounter(*this, TEXT("SetGems"), GetGemCount());
 }
 
 void AProjectSneakCharacter::OnRep_CoinCount()
 {
-	
+	UpdatePracticeCounter(*this, TEXT("SetCoins"), GetCoinCount());
 }
 
 void AProjectSneakCharacter::OnRep_KeyCount()
@@ -605,92 +713,94 @@ void AProjectSneakCharacter::OnRep_KeyCount()
 
 void AProjectSneakCharacter::SwapLifeState(APlayerController* player)
 {
-	SetActorHiddenInGame(true);
-	SetActorEnableCollision(false);
-	SetActorTickEnabled(false);
-
-	AGameModeBase* GameMode = GetWorld()->GetAuthGameMode();
-	FActorSpawnParameters SpawnParams{};
-	SpawnParams.Owner = GetParentActor();
-	SpawnParams.OverrideLevel = GetLevel();
-
-	if (GameMode && OtherLifeState != nullptr) {
-		auto Location = GetActorLocation();
-		auto Rotation = GetActorRotation();
-
-		AProjectSneakCharacter* NewLifeState = GetWorld()->SpawnActor<AProjectSneakCharacter>(
-			OtherLifeState,
-			Location,
-			Rotation,
-			SpawnParams
-		);
-
-		if (IsValid(NewLifeState)) {
-			player->Possess(NewLifeState);
-			NewLifeState->SetOwner(GetController());
-
-			Destroy();
-		}
-	}
-}
-
-
-void AProjectSneakCharacter::FlushNoiseToServer()
-{
-	if (PendingNoiseDeltaToFlush <= 0.0f)
+	if (!HasAuthority() || GetNetMode() == NM_Client || IsActorBeingDestroyed() || bSwappingLifeState
+		|| !OtherLifeState || !IsValid(player) || player != GetController() || player->GetPawn() != this)
 	{
-		GetWorldTimerManager().ClearTimer(NoiseFlushTimerHandle);
 		return;
 	}
 
-	const float DeltaToSend = PendingNoiseDeltaToFlush;
-	PendingNoiseDeltaToFlush = 0.0f;
+	TGuardValue<bool> SwapInProgress(bSwappingLifeState, true);
+	// Leave room for the replacement capsule at the same location while respecting world collision.
+	const bool bHadCollision = GetActorEnableCollision();
+	SetActorEnableCollision(false);
 
-	// This is the single batched packet every 240ms.
-	Server_UpdateNoise(DeltaToSend);
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.Owner = player;
+	SpawnParams.OverrideLevel = GetLevel();
+	AProjectSneakCharacter* Replacement = GetWorld()->SpawnActor<AProjectSneakCharacter>(
+		OtherLifeState, GetActorLocation(), GetActorRotation(), SpawnParams);
+	if (IsValid(Replacement) && IsValid(player) && player->GetPawn() == this)
+	{
+		Replacement->ApplySettledRunWallet(CoinCount, GemCount);
+		Replacement->PendingRunCoins = PendingRunCoins;
+		player->Possess(Replacement);
+		if (IsValid(Replacement) && IsValid(player) && player->GetPawn() == Replacement
+			&& Replacement->GetController() == player)
+		{
+			Destroy();
+			if (AProjectSneakGameStateBase* State = GetWorld()->GetGameState<AProjectSneakGameStateBase>(); State && State->IsDungeonRun())
+			{
+				// Let the death handler finish its possession and HUD updates first.
+				GetWorldTimerManager().SetTimerForNextTick(State, &AProjectSneakGameStateBase::CheckForPartyWipe);
+			}
+			return;
+		}
+	}
+
+	if (IsValid(Replacement))
+	{
+		Replacement->Destroy();
+	}
+	if (IsValid(this))
+	{
+		SetActorEnableCollision(bHadCollision);
+		if (IsValid(player) && !player->GetPawn() && !GetController())
+		{
+			player->Possess(this);
+		}
+	}
 }
+
 
 void AProjectSneakCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	GetWorldTimerManager().ClearTimer(NoiseFlushTimerHandle);
+	// A lethal hit can remove the pawn before its hit effect finishes. Stop the
+	// owned cue animations before OnDestroyed returns those actors to the pool.
+	if (EndPlayReason == EEndPlayReason::Destroyed)
+	{
+		for (AActor* Child : Children)
+		{
+			if (IsValid(Child) && Child->IsA<AGameplayCueNotify_Actor>())
+			{
+				TInlineComponentArray<UTimelineComponent*> Timelines(Child);
+				for (UTimelineComponent* Timeline : Timelines)
+				{
+					if (IsValid(Timeline))
+					{
+						Timeline->Stop();
+					}
+				}
+			}
+		}
+	}
+	FinishPipeTravel();
+	ClearPipeOverlay();
+	if (LocalProfileWidget)
+	{
+		LocalProfileWidget->RemoveFromParent();
+		LocalProfileWidget = nullptr;
+	}
 	Super::EndPlay(EndPlayReason);
 }
 
-void AProjectSneakCharacter::OnMoveSpeedChanged(const FOnAttributeChangeData& Data) 
+void AProjectSneakCharacter::OnMoveSpeedChanged(const FOnAttributeChangeData& Data)
 {
-	if (!GetCharacterMovement()) return;
-
-	const float newMultiplier = Data.NewValue;
-
-	GetCharacterMovement()->MaxWalkSpeed = BaseWalkSpeed * newMultiplier;
-}
-
-void AProjectSneakCharacter::OnSpeedMultiplierTagChanged(const FGameplayTag Tag, int32 NewCount)
-{
-	if (NewCount > 0) 
-	{
-		if (SharedAttributeSet)
-		{
-			const float NewMultiplier = SharedAttributeSet->SpeedMultiplier.GetCurrentValue();
-			GetCharacterMovement()->MaxWalkSpeed = BaseWalkSpeed * NewMultiplier;
-		}
-	}
-	else 
-	{
-		if (SharedAttributeSet)
-		{
-			SharedAttributeSet->SpeedMultiplier.SetCurrentValue(1.0f);
-		}
-		if (GetCharacterMovement())
-		{
-			GetCharacterMovement()->MaxWalkSpeed = BaseWalkSpeed;
-		}
-	}
+	ApplyRunSpeed(bRunning);
 }
 
 void AProjectSneakCharacter::SetMouseSensitivity(float Value)
 {
-	MouseSensitivity = Value * 0.16;
+	MouseSensitivity = Value * FPlayerOptionSettings::MouseSensitivityScale;
 }
 
 void AProjectSneakCharacter::SetMoveInputEnabled(bool bEnabled)
@@ -706,7 +816,7 @@ void AProjectSneakCharacter::SetMoveInputEnabled(bool bEnabled)
 		{
 			bRunningRep = false;
 		}
-		else
+		else if (IsLocallyControlled())
 		{
 			Server_SetRunning(false);
 		}

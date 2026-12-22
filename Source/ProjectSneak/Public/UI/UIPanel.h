@@ -1,4 +1,4 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -19,6 +19,12 @@ enum class EUIPanelBehavior : uint32 {
 };
 
 ENUM_CLASS_FLAGS(EUIPanelBehavior);
+enum class EUIPanelScope : uint8
+{
+	PlayerScreen,
+	Fullscreen,
+	Shared
+};
 /**
  *
  */
@@ -66,5 +72,8 @@ protected:
 	FOnEventCalled OnClose;
 
 private:
+	friend class UUIManager;
+	EUIPanelScope Scope = EUIPanelScope::PlayerScreen;
+	TOptional<ESlateVisibility> VisibilityBeforeModal;
 	const float DEFAULT_TOAST_TIME = 5;
 };

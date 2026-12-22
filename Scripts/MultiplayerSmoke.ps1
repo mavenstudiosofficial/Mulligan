@@ -4,8 +4,8 @@
 Runs a local headless listen-server smoke test with isolated profiles and logs.
 .DESCRIPTION
 Starts one host and adds clients one at a time, using direct IP joins and the
-Null RHI. The run summary records process exits, network failures, Unreal
-ensures and Blueprint runtime errors.
+Null RHI. Unreal ensures and Blueprint runtime errors fail the run after the
+per-instance diagnostics have been written to Summary.json.
 .PARAMETER TravelAfterSeconds
 Schedules dungeon travel after the corresponding number of game frames at a
 maximum of 30 frames per second. Allow enough time for all clients to join.
@@ -62,7 +62,9 @@ $instances = [System.Collections.Generic.List[object]]::new()
 $steps = [System.Collections.Generic.List[object]]::new()
 $crashPattern = 'Fatal error:|Unhandled Exception:|Assertion failed:|=== Critical error:'
 $ensurePattern = 'Ensure condition failed:'
-$blueprintPattern = 'Blueprint Runtime Error:'
+# The Blueprint VM can report exceptions under LogScript in a headless game.
+$vmException = 'Accessed None|Attempt(?:ed)? to (?:access|assign|reference)\b|Infinite script recursion|Runaway loop detected'
+$blueprintPattern = "(?:Blueprint Runtime Error:|LogScript: Error:|LogScript: Warning: (?:$vmException))"
 $mapLoadedPattern = 'LogGlobalStatus: UEngine::LoadMap Load map complete (?<Map>/Game/[^\s]+)'
 $hostListeningPattern = "IpNetDriver listening on port $Port(?:\s|$)"
 $hostJoinPattern = 'LogNet: Join succeeded:'
@@ -93,7 +95,7 @@ function Start-SmokeInstance([string] $Name, [string] $Url, [string] $ProfilePat
         '"{0}"' -f $projectFile
         '"{0}"' -f $Url
         '-game', '-NoSteam', '-nullrhi', '-RenderOffScreen', '-nosound', "-Port=$Port", '-MULTIHOME=127.0.0.1',
-        '-NoSplash', '-NoSourceControl', '-unattended', '-NoCrashDialog',
+        '-NoSplash', '-NoSourceControl', '-unattended', '-NoCrashDialog', '-LogCmds="LogPlayerManagement Log"',
         '-DDC=NoZenLocalFallback', '-SharedDataCachePath=None', '-DDC-ForceMemoryCache',
         '-LocalDataCachePath="{0}"' -f $derivedDataCache
         '-UserDir="{0}"' -f $profile
@@ -269,9 +271,18 @@ function Wait-SmokeDungeonTravel {
         $travelAt = [regex]::Match($hostLog, $travelStartPattern).Index
         $macroAt = $hostLog.IndexOf("Execing $travelMacro", [StringComparison]::OrdinalIgnoreCase)
         $fallbackAt = $hostLog.IndexOf("Execing $fallbackMacro", [StringComparison]::OrdinalIgnoreCase)
+        # The ke command logs success after its Blueprint event returns. ServerTravel can
+        # therefore appear first, on the same frame, in logs without LogPlayerManagement.
+        $travelLine = [regex]::Match($hostLog, "(?m)^\[[^\]]+\]\[(?<frame>\s*\d+)\]$travelStartPattern")
+        $eventCompleted = $false
+        if ($travelLine.Success) {
+            $nextLines = ($hostLog.Substring($travelLine.Index) -split '\r?\n', 12)[0..10] -join "`n"
+            $frame = [regex]::Escape($travelLine.Groups['frame'].Value)
+            $eventCompleted = $nextLines -match "(?m)^\[[^\]]+\]\[$frame\]Called .*Server Travel To Main Dungeon.*\([1-9]\d* succeeded\)"
+        }
         if ($fallbackAt -ge 0 -and $fallbackAt -lt $travelAt) {
             $script:travelTrigger = 'servertravel command'
-        } elseif ($macroAt -ge 0 -and $macroAt -lt $travelAt) {
+        } elseif (($macroAt -ge 0 -and $macroAt -lt $travelAt) -or $eventCompleted) {
             $script:travelTrigger = 'Blueprint lobby travel event'
         } else {
             $script:travelTrigger = 'game-initiated lobby travel'
@@ -342,25 +353,6 @@ try {
 } catch {
     $failure = $_.Exception.Message
 } finally {
-    $results = @(
-        foreach ($instance in $instances) {
-            $log = Get-SmokeLog $instance
-            $blueprintErrors = [regex]::Matches($log, "$($blueprintPattern)[^\r\n]*")
-            [pscustomobject]@{
-                Name = $instance.Name
-                LogPath = Get-SmokeLogPath $instance
-                JoinedMap = $instance.JoinedMap
-                HostJoins = [regex]::Matches($log, $hostJoinPattern).Count
-                ClientWelcomes = [regex]::Matches($log, $clientWelcomePattern).Count
-                FatalMarkers = [regex]::Matches($log, $crashPattern).Count
-                Ensures = [regex]::Matches($log, $ensurePattern).Count
-                NetworkFailures = [regex]::Matches($log, $connectionFailurePattern).Count
-                TravelFailures = [regex]::Matches($log, $travelFailurePattern).Count
-                BlueprintErrors = $blueprintErrors.Count
-                BlueprintExamples = @($blueprintErrors.Value | Select-Object -Unique -First 5)
-            }
-        }
-    )
     for ($index = $instances.Count - 1; $index -ge 0; $index--) {
         try {
             Stop-SmokeInstance $instances[$index]
@@ -370,6 +362,36 @@ try {
             }
         }
     }
+    $results = @(
+        foreach ($instance in $instances) {
+            $log = Get-SmokeLog $instance
+            $ensures = [regex]::Matches($log, "$($ensurePattern)[^\r\n]*")
+            $blueprintErrors = [regex]::Matches($log, "$($blueprintPattern)[^\r\n]*")
+            [pscustomobject]@{
+                Name = $instance.Name
+                LogPath = Get-SmokeLogPath $instance
+                JoinedMap = $instance.JoinedMap
+                HostJoins = [regex]::Matches($log, $hostJoinPattern).Count
+                ClientWelcomes = [regex]::Matches($log, $clientWelcomePattern).Count
+                FatalMarkers = [regex]::Matches($log, $crashPattern).Count
+                Ensures = $ensures.Count
+                EnsureExamples = @($ensures.Value | Select-Object -Unique -First 5)
+                NetworkFailures = [regex]::Matches($log, $connectionFailurePattern).Count
+                TravelFailures = [regex]::Matches($log, $travelFailurePattern).Count
+                BlueprintErrors = $blueprintErrors.Count
+                BlueprintExamples = @($blueprintErrors.Value | Select-Object -Unique -First 5)
+            }
+        }
+    )
+    $failureReasons = @(
+        if ($failure) { $failure }
+        foreach ($result in $results) {
+            if ($result.Ensures -gt 0 -or $result.BlueprintErrors -gt 0) {
+                "$($result.Name) logged $($result.Ensures) Unreal ensure(s) and $($result.BlueprintErrors) Blueprint runtime error(s)."
+            }
+        }
+    )
+    if ($failureReasons.Count -gt 0) { $failure = $failureReasons -join ' ' }
     foreach ($macro in @($travelMacro, $fallbackMacro)) {
         if ($macro -and (Test-Path -LiteralPath $macro -PathType Leaf)) {
             Remove-Item -LiteralPath $macro

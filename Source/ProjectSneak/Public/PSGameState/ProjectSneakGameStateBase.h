@@ -3,10 +3,45 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/Ticker.h"
 #include "GameFramework/GameStateBase.h"
+#include "RunRoster.h"
 #include "ProjectSneakGameStateBase.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRiskFloatChanged, float, NewValue);
+
+UENUM(BlueprintType)
+enum class EProjectSneakRunEndReason : uint8
+{
+	None,
+	Extraction,
+	PartyWipe,
+	ReturnToLobby
+};
+
+UENUM(BlueprintType)
+enum class ERunFlowPhase : uint8
+{
+	Running,
+	Summary,
+	Returning
+};
+
+class APSPlayerState;
+class USceneComponent;
+
+// Persist independently switched levers while the master dungeon streams floors in and out.
+USTRUCT()
+struct FDungeonWaterSnapshot
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	uint8 Level = 3;
+
+	UPROPERTY()
+	uint8 LeversOn = 7;
+};
 
 /**
  * 
@@ -15,9 +50,61 @@ UCLASS()
 class PROJECTSNEAK_API AProjectSneakGameStateBase : public AGameStateBase
 {
 	GENERATED_BODY()
+	friend struct FDungeonCheckpoint;
+	bool bAppliedDungeonCheckpoint = false;
+	bool bInvalidDungeonCheckpoint = false;
 	
 public:
 	AProjectSneakGameStateBase();
+
+	UPROPERTY(ReplicatedUsing = OnRep_RunFlowPhase, BlueprintReadOnly, Category = "Run")
+	ERunFlowPhase RunFlowPhase = ERunFlowPhase::Running;
+
+	bool IsLocalRunHost(const APlayerController* Player) const;
+	void PresentFinalizedRun();
+	void PrepareLocalRunSummary(APlayerController& Player);
+
+	UFUNCTION(BlueprintCallable, Category = "Run")
+	bool RequestRunReturnToLobby(APlayerController* Requester);
+
+	UPROPERTY(ReplicatedUsing = OnRep_RunEndReason, BlueprintReadOnly, Category = "Run")
+	EProjectSneakRunEndReason RunEndReason = EProjectSneakRunEndReason::None;
+
+	FSimpleMulticastDelegate OnRunEndReasonChanged;
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Run")
+	bool FinalizeRun(EProjectSneakRunEndReason Reason);
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Run")
+	void CheckForPartyWipe();
+
+	virtual void RemovePlayerState(APlayerState* PlayerState) override;
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Run", meta = (DefaultToSelf = "Source"))
+	static void FinishRunFromExtraction(const AActor* Source);
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Run", meta = (DefaultToSelf = "Source"))
+	static void CheckRunAfterPlayerDeath(const AActor* Source);
+
+	UFUNCTION(BlueprintPure, Category = "Run")
+	bool IsRunRewardFinalized() const { return RunEndReason != EProjectSneakRunEndReason::None; }
+
+	int32 CollectRunCoins(APSPlayerState& PlayerState, int32 CollectedCoins);
+	bool IsDungeonRun() const;
+	void SerializeRunRoster(FArchive& Ar);
+
+	UFUNCTION(BlueprintCallable, Category = "Dungeon|Water")
+	static void InitializeDungeonWater(AActor* Basin, USceneComponent* Plane, USceneComponent* TargetLocation,
+		FVector Empty, FVector Low, FVector Middle, FVector Full);
+
+	UFUNCTION(BlueprintCallable, Category = "Dungeon|Water")
+	static void InitializeWaterLever(AActor* Lever, int32 LeverIndex, USceneComponent* HandleBase, double LeverAngle);
+
+	UFUNCTION(BlueprintCallable, Category = "Dungeon|Water")
+	static void RecordWaterLever(AActor* Lever, int32 LeverIndex, bool bIsOn, int32 WaterLevel);
+
+	UFUNCTION(BlueprintPure, Category = "Dungeon|Water")
+	static bool CanProcessWaterOverlap(AActor* Basin);
 
 	UPROPERTY(ReplicatedUsing = OnRep_Alert, BlueprintReadOnly, Category = "Risk")
 	float Alert = 0.0f;
@@ -58,8 +145,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Risk")
 	void AddDisturbanceBlock(int32 AddDisturbanceBlock);
 
-	UFUNCTION(Server, Reliable)
-	void Server_UpdateDisturbanceBlock(int32 AddDisturbanceBlock);
 
 	// =================
 	// INSTABILITY
@@ -73,8 +158,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Global")
 	void AddInstability(int32 AddInstability);
 
-	UFUNCTION(Server, Reliable)
-	void Server_UpdateInstability(int32 AddInstability);
 
 	// ==========================
 	// NOISE (manual replication)
@@ -109,6 +192,43 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	UPROPERTY(ReplicatedUsing = OnRep_DungeonWater, Transient)
+	FDungeonWaterSnapshot DungeonWater;
+
+	TWeakObjectPtr<AActor> WaterBasin;
+	TWeakObjectPtr<USceneComponent> WaterTarget;
+	FVector WaterHeights[4] = {};
+	TWeakObjectPtr<AActor> WaterLevers[3];
+
+	UFUNCTION()
+	void OnRep_DungeonWater();
+
+	UFUNCTION()
+	void OnRep_RunFlowPhase();
+
+	UFUNCTION()
+	void OnRep_RunEndReason();
+
+	void PauseGameplayForRunSummary();
+	void ReleaseRunSummary();
+	bool TickRunLobbyReturn(float RealDeltaTime);
+	void TravelToRunLobby();
+
+	FTSTicker::FDelegateHandle RunLobbyReturnTicker;
+	double RunSummaryStartedAt = 0.0;
+	bool bHostRequestedRunReturn = false;
+	bool bRunAudioMuted = false;
+
+	FTimerHandle RunRosterTimer;
+	FTimerHandle PendingSettlementTimer;
+	FGuid RunRosterId;
+	bool bRewardRosterLocked = false;
+	TArray<FRunRosterCheckpoint> RunRoster;
+	void RefreshRunRoster();
+	void LockRunRoster();
+	TMap<FString, int64> RunCoinContributions;
+	int64 RunCoinPot = 0;
+
 	static constexpr float NoiseBroadcastIntervalSeconds = 0.240f;
 
 	FTimerHandle NoiseBroadcastTimerHandle;

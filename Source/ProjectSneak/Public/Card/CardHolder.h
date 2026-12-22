@@ -51,6 +51,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "CardSystem | Inventory")
 	int AddCardToInventory(FGuid cardId, int amount);
 
+	// Keep the last free slot available while a guest waits for a purchase receipt.
+	bool ReserveShopCard(FGuid CardId);
+	void ReleaseShopCard() { ReservedShopCard.Invalidate(); }
+
 	UFUNCTION(BlueprintCallable, Category = "CardSystem | Deck")
 	bool AddCardToDeck(FGuid cardId, int& outIndex);
 
@@ -84,6 +88,7 @@ public:
 	void OnSwitchCharacter(EPlayerClass playerClass);
 	void RestoreDeck(const TArray<FGuid>& CardIds);
 	void RestoreOwnedPermanentDeck();
+	void RegisterRunLoadout();
 
 	UPROPERTY(BlueprintReadOnly, Category = "CardSystem | Deck")
 	TArray<UCard*> deckCards;
@@ -97,6 +102,37 @@ public:
 	TMap<FGuid, int> cardInventory;
 
 private:
+	FGuid ReservedShopCard;
+
+	// A run uses local profile cards. Register a bounded deck once per pawn,
+	// then refer to individual drawn copies by non-reusable handles.
+	UFUNCTION(Server, Reliable)
+	void ServerRegisterRunLoadout(const TArray<FGuid>& Cards);
+
+	UFUNCTION(Server, Reliable)
+	void ServerDrawRunCard(int32 Handle, FGuid CardId);
+
+	UFUNCTION(Server, Reliable)
+	void ServerResolveRunCard(int32 Handle, bool bDiscard, bool bRemoveOnly);
+
+	UFUNCTION(Client, Reliable)
+	void ClientResolveRunCard(int32 Handle, bool bAccepted, bool bApplyEffects);
+
+	bool IsGuestRun() const;
+	void TrackDraw(UCard* Card);
+	bool RequestCardPlay(UCard* Card, bool bDiscard);
+	void ForgetDraw(UCard* Card);
+
+	bool bRegisteredRunLoadout = false;
+	bool bResolvingRemoteCard = false;
+	int32 LastDrawHandle = 0;
+	TMap<FGuid, int32> RemainingCards;
+	TMap<int32, FGuid> ServerHand;
+	TMap<TWeakObjectPtr<UCard>, int32> DrawHandles;
+
+	UPROPERTY(Transient)
+	TMap<int32, TObjectPtr<UCard>> PendingPlays;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UCardSystem> m_cardSystem;
 

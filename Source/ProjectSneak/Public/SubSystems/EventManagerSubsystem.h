@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/World.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "UParamBlackboard.h"
 #include "EventManagerSubsystem.generated.h"

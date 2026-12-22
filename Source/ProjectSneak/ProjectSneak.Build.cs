@@ -14,8 +14,14 @@ public class ProjectSneak : ModuleRules
 			"GameplayAbilities", 
 			"GameplayTasks", 
 			"GameplayTags",
+			"NavigationSystem",
 			"AdvancedSessions",
-			"AkAudio"
+			"CoreOnline",
+			"Networking",
+			"Sockets",
+			"AkAudio",
+			"Slate",
+			"SlateCore"
 		});
 
 		if (Target.Configuration != UnrealTargetConfiguration.Shipping && Target.Configuration != UnrealTargetConfiguration.Test)
@@ -33,7 +39,8 @@ public class ProjectSneak : ModuleRules
 			"EnhancedInput",
 			"AdvancedSessions",
 			"OnlineSubsystem",
-			"OnlineSubsystemUtils" 
+			"OnlineSubsystemUtils",
+			"UMG"
 		});
 		
 		DynamicallyLoadedModuleNames.Add("OnlineSubsystemSteam");

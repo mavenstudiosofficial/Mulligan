@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/Ticker.h"
 #include "PlayerSettingsTypes.h"
 #include "AdvancedFriendsGameInstance.h"
 #include "PSSessionsTypes.h"
@@ -25,6 +26,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
 );
 
 class UNetDriver;
+class SWidget;
+class UGameViewportClient;
 
 UCLASS()
 class PROJECTSNEAK_API UPSGameInstance_AdvSessions : public UAdvancedFriendsGameInstance
@@ -93,6 +96,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Sessions")
 	bool IsSessionFlowBusy() const;
 
+	void ShowSessionNotice(const FString& Message);
+
+	// Steam recovery is a separate rendezvous from the player-facing five-character code.
+	bool ReadRecoverySettings(int32& BuildId, int32& Capacity, FString& Mode, bool& bAllowInvites) const;
+	bool IsRestoredRoom(const FString& Id, const FString& Owner, const FString& Election) const;
+	bool RequestRoomSearch(const FSessionSearchRequest& Request, const FString& Election);
+
 	UFUNCTION(BlueprintPure, Category = "Sessions")
 	TArray<FSessionBrowserEntry> GetCachedBrowserEntries() const { return CachedBrowserEntries; }
 
@@ -118,27 +128,43 @@ private:
 	};
 
 private:
-	bool StartFindSessions(const FSessionSearchRequest& Request);
+	friend class UHostMigrationSubsystem;
+	bool BeginHostRequest(const FHostSessionRequest& Request, bool bRecovery);
+	bool BeginJoinRequest(const FString& StableId, bool bRecovery);
+	void CancelAutomaticRecovery();
+	void PublishRecoveredRoom(const FString& Election, bool bDungeon);
+	bool IsRecoveredRoomPublished(const FString& Election) const;
+	bool ExpirePublication(float DeltaSeconds, EPSessionFlowState SentState);
+	bool StartFindSessions();
 	bool StartCreateSession(const FHostSessionRequest& Request);
 	bool StartJoinSessionById(const FString& StableId);
+	const FOnlineSessionSearchResult* GetJoinableResult(const FString& StableId);
 	bool BeginDestroyCurrentSession(EDestroySessionReason Reason);
-	void ExecuteDeferredActionIfAny();
+	bool ExecuteDeferredActionIfAny();
 
 	void SetFlowState(EPSessionFlowState NewState);
 	void RaiseSessionError(EPSessionFlowError Error, const FString& Message);
 	void ClearSessionError();
 
-	bool HasExistingNamedSession() const;
+	const FNamedOnlineSession* GetExistingNamedSession() const;
 	bool IsSearchResultFresh(const FString& StableId) const;
 	FString GenerateSessionCode() const;
 	FString GetLocalHostName() const;
 
-	void BuildBrowserEntriesFromSearch();
+	void BuildBrowserEntriesFromSearch(const FOnlineSessionSearch& Search);
 
 	void HandleCreateSessionComplete(FName SessionName, bool bWasSuccessful);
 	void HandleFindSessionsComplete(bool bWasSuccessful);
 	void HandleJoinSessionComplete(FName SessionName, EOnJoinSessionCompleteResult::Type Result);
 	void HandleDestroySessionComplete(FName SessionName, bool bWasSuccessful, EDestroySessionReason Reason);
+
+	void HandlePostLoadMap(UWorld* World);
+	void UpdateDestinationState(UWorld* World, const FString& MapName);
+	void EnterSessionDestination(EPSessionFlowState Destination);
+	void PublishSessionDestination();
+	void HandleDestinationPublished(FName SessionName, bool bWasSuccessful, EPSessionFlowState SentState);
+	bool RetryDestinationPublication(float DeltaSeconds);
+	void ResetDestinationPublication();
 
 	bool IsTrackingSessionTravel() const;
 	void RecoverFromSessionTravelFailure(EPSessionFlowError Error, const FString& Message);
@@ -146,6 +172,21 @@ private:
 	void HandleTravelFailure(UWorld* World, ETravelFailure::Type FailureType, const FString& ErrorString);
 
 private:
+	friend class FSessionRetryTest;
+
+	void ReleaseSessionCallbacks();
+	bool ExpireSessionRequest(float DeltaSeconds);
+	bool UpdateDisconnectNotice(float DeltaSeconds);
+	void DismissDisconnectNotice();
+	void QueueDisconnectNotice(const FString& Message);
+	FTSTicker::FDelegateHandle RequestDeadline;
+	FTSTicker::FDelegateHandle NoticeTicker;
+	FString PendingDisconnectNotice;
+	bool bNoticeRequiresMenu = true;
+	double NoticeDeadline = 0.0;
+	TSharedPtr<SWidget> DisconnectNotice;
+	TWeakObjectPtr<UGameViewportClient> NoticeViewport;
+
 	FHostSessionRequest PendingHostRequest;
 	FSessionSearchRequest LastSearchRequest;
 	FString PendingJoinStableId;
@@ -157,7 +198,18 @@ private:
 	TMap<FString, FOnlineSessionSearchResult> CachedSearchResultsById;
 	TMap<FString, double> SearchResultFoundAtById;
 
-	TSharedPtr<FOnlineSessionSearch> CurrentSessionSearch;
+	// Steam cannot cancel an in-flight lobby query. Drain it before starting another.
+	TSharedPtr<FOnlineSessionSearch> BackendSearch;
+	TSharedPtr<FOnlineSessionSearch> RequestedSearch;
+	EPSessionFlowState StateBeforeSearch = EPSessionFlowState::Idle;
+	TOptional<EPSessionFlowState> DestinationToPublish;
+	TOptional<EPSessionFlowState> PublishedDestination;
+	FDelegateHandle UpdateSessionCompleteHandle;
+	FTSTicker::FDelegateHandle PublicationRetry;
+	FTSTicker::FDelegateHandle PublicationDeadline;
+	int32 PublicationFailures = 0;
+	bool bPublicationFailed = false;
+	FString RestoredElection;
 
 	FDelegateHandle CreateSessionCompleteHandle;
 	FDelegateHandle FindSessionsCompleteHandle;

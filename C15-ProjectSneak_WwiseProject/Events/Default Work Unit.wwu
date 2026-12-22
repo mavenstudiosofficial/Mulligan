@@ -251,6 +251,17 @@
 						</Action>
 					</ChildrenList>
 				</Event>
+				<Event Name="Play_GP_COLLECT_COIN" ID="{32FE71A6-D9EA-48EF-A928-D6F7BD682CA2}">
+					<ChildrenList>
+						<Action Name="" ID="{42CB5A6A-02E5-4D1B-88B3-ED0132424EB6}" ShortID="613843942">
+							<ReferenceList>
+								<Reference Name="Target">
+									<ObjectRef Name="GP_COLLECT_COIN" ID="{86C40C6E-33A6-4631-8D48-C41FD109106F}" WorkUnitID="{223A1AA4-972B-43F7-950B-B76C7E81F665}"/>
+								</Reference>
+							</ReferenceList>
+						</Action>
+					</ChildrenList>
+				</Event>
 				<Event Name="Play_GP_COLLECT_GEM" ID="{7F2972FA-4EB2-460B-83B3-58FFABAA94E9}">
 					<ChildrenList>
 						<Action Name="" ID="{F435235C-A430-4A1D-9761-A8307CBAD681}" ShortID="782881370">

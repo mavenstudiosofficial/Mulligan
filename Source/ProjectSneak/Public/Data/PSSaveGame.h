@@ -21,3 +21,13 @@ public:
 	UPROPERTY(BlueprintReadWrite, Category = "PlayerSave")
 	FPlayerSave playerSave;
 };
+
+UCLASS()
+class UPSLocalProfileSelection : public USaveGame
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY()
+	int32 ProfileIndex = 0;
+};

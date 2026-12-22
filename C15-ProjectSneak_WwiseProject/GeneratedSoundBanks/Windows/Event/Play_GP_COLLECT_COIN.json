@@ -1,0 +1,73 @@
+{
+ "SoundBanksInfo": {
+  "Platform": "Windows",
+  "BasePlatform": "Windows",
+  "SchemaVersion": "16",
+  "SoundBankVersion": "154",
+  "SoundBanks": [
+   {
+    "Id": "1057410408",
+    "Type": "Event",
+    "GUID": "{32FE71A6-D9EA-48EF-A928-D6F7BD682CA2}",
+    "Language": "SFX",
+    "Hash": "{8CDECC78-064B-22C7-4A9E-BDC831334D4C}",
+    "ObjectPath": "Play_GP_COLLECT_COIN",
+    "ShortName": "Play_GP_COLLECT_COIN",
+    "Path": "Event/Play_GP_COLLECT_COIN.bnk",
+    "Media": [
+     {
+      "Id": "164276136",
+      "Language": "SFX",
+      "Streaming": "false",
+      "Location": "Loose",
+      "ShortName": "GP_COLLECT_COIN_03.wav",
+      "Path": "Media/164276136.wem",
+      "CachePath": "02/{028482D6-F428-AE5A-4171-D9D2EC49EEBE}.wem"
+     },
+     {
+      "Id": "495908265",
+      "Language": "SFX",
+      "Streaming": "false",
+      "Location": "Loose",
+      "ShortName": "GP_COLLECT_COIN_02.wav",
+      "Path": "Media/495908265.wem",
+      "CachePath": "D1/{D178EC57-A55F-4DB4-0DD3-FF18EAE8CE8B}.wem"
+     },
+     {
+      "Id": "948809861",
+      "Language": "SFX",
+      "Streaming": "false",
+      "Location": "Loose",
+      "ShortName": "GP_COLLECT_COIN_01.wav",
+      "Path": "Media/948809861.wem",
+      "CachePath": "90/{90C3E99B-EFC1-B4C7-CC54-7551F2090942}.wem"
+     }
+    ],
+    "Events": [
+     {
+      "Id": "1057410408",
+      "Name": "Play_GP_COLLECT_COIN",
+      "ObjectPath": "\\Events\\Default Work Unit\\Play_GP_COLLECT_COIN",
+      "GUID": "{32FE71A6-D9EA-48EF-A928-D6F7BD682CA2}",
+      "MaxAttenuation": "1000",
+      "DurationType": "OneShot",
+      "DurationMin": "0.31208235",
+      "DurationMax": "0.4772602",
+      "MediaRefs": [
+       {
+        "Id": "164276136"
+       },
+       {
+        "Id": "495908265"
+       },
+       {
+        "Id": "948809861"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "FileHash": "{216FD2B2-1D6A-98C4-ACB6-CABF59E72D8C}"
+ }
+}

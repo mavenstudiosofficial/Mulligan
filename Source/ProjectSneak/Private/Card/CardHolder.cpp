@@ -3,17 +3,25 @@
 
 #include "Card/CardHolder.h"
 #include "Card/CardSystem.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "ProjectSneakCharacter.h"
 #include "SubSystems/GameManager.h"
 
 UCardHolder::UCardHolder()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
 }
 
 
 void UCardHolder::BeginPlay()
 {
 	Super::BeginPlay();
+	if (!GetIsReplicated())
+	{
+		SetIsReplicated(true);
+	}
 
 	if (GetReadyCardSystem())
 	{
@@ -107,13 +115,27 @@ bool UCardHolder::PlayCardByIndex(int cardIndex)
 	auto holder = GetOwner();
 
 	auto card = handCards[cardIndex];
-	if (!card->usable)
+	if (!IsValid(card) || !card->usable)
 	{
 		return false;
 	}
 
-	card->OnCardPlayed(holder, cardIndex);
-	handCards.RemoveAt(cardIndex);
+	AProjectSneakCharacter* Player = Cast<AProjectSneakCharacter>(holder);
+	if (Player && Player->ForgetRunArtifact(*card))
+	{
+		// Preserve hand UI removal. The normal play effect would also spawn
+		// a client-only copy of the objective beside the replicated drop.
+		card->OnCardRemoved(holder, cardIndex);
+	}
+	else if (IsGuestRun())
+	{
+		return RequestCardPlay(card, false);
+	}
+	else
+	{
+		card->OnCardPlayed(holder, cardIndex);
+	}
+	handCards.RemoveSingle(card);
 
 	if (card->type == FCardType::Consumable)
 	{
@@ -167,6 +189,7 @@ bool UCardHolder::DrawSelectedCard(UCard* card)
 	deckCards.RemoveAt(deckCardIndex);
 
 	handCards.Add(card);
+	TrackDraw(card);
 	card->OnCardDrawed(holder);
 
 	return true;
@@ -174,7 +197,7 @@ bool UCardHolder::DrawSelectedCard(UCard* card)
 
 bool UCardHolder::DrawCardFromDeck()
 {
-	if (isLocked)
+	if (isLocked || bResolvingRemoteCard)
 	{
 		return false;
 	}
@@ -191,6 +214,7 @@ bool UCardHolder::DrawCardFromDeck()
 	deckCards.RemoveAt(randomIndex);
 
 	handCards.Add(card);
+	TrackDraw(card);
 	card->OnCardDrawed(holder);
 
 	return true;
@@ -217,14 +241,22 @@ TArray<int> UCardHolder::DiscardOverflow()
 	while (handCards.Num() > handSize && index < handCards.Num())
 	{ // While handcards is bigger than handsize and checked card isn't past the last card in hand
 		auto card = handCards[index];
-		if (card->couldDiscard)
+		const bool bGuest = IsGuestRun();
+		if (card->couldDiscard && (!bGuest || RequestCardPlay(card, true)))
 		{ // Check if card is discardable. If it is, discard it
 			int handIndex = index + discardedIDs.Num();
 			discardedIDs.Add(handIndex);
 
 			handCards.RemoveAt(index);
 
-			card->OnCardDiscarded(holder, handIndex);
+			if (bGuest)
+			{
+				card->OnCardRemoved(holder, handIndex);
+			}
+			else
+			{
+				card->OnCardDiscarded(holder, handIndex);
+			}
 		}
 		else
 		{ // otherwise skip card
@@ -235,6 +267,23 @@ TArray<int> UCardHolder::DiscardOverflow()
 	discardedIDs.Sort([](const int& A, const int& B) { return A > B; });
 
 	return discardedIDs;
+}
+
+bool UCardHolder::ReserveShopCard(FGuid CardId)
+{
+	UCardSystem* Library = GetReadyCardSystem();
+	const UCard* Card = Library ? Library->GetDefaultCard(CardId) : nullptr;
+	if (!Card || !CardId.IsValid() || ReservedShopCard.IsValid() || Card->type == FCardType::Temporary)
+	{
+		return false;
+	}
+	const int32 Limit = Card->type == FCardType::Consumable ? 999999 : Library->GetMaxInventoryAmount(Card->rarity);
+	if (GetInventoryAmount(CardId) >= Limit)
+	{
+		return false;
+	}
+	ReservedShopCard = CardId;
+	return true;
 }
 
 int UCardHolder::AddCardToInventory(FGuid cardId, int amount)
@@ -252,6 +301,10 @@ int UCardHolder::AddCardToInventory(FGuid cardId, int amount)
 	auto maxAmount = defaultCard->type == FCardType::Consumable ?
 		999999 : CardSystem->GetMaxInventoryAmount(defaultCard->rarity);
 
+	if (ReservedShopCard == cardId && ReservedShopCard.IsValid())
+	{
+		maxAmount = FMath::Max(cardAmount, maxAmount - 1);
+	}
 	auto newAmount = FMath::Clamp(cardAmount + amount, 0, maxAmount);
 
 	if (cardInventory.Contains(cardId))
@@ -270,6 +323,19 @@ bool UCardHolder::AddCardToDeck(FGuid cardId, int& outIndex)
 {
 	outIndex = INDEX_NONE;
 	UCardSystem* CardSystem = GetReadyCardSystem();
+	if (bResolvingRemoteCard)
+	{
+		// The authority's Durable graph chose this follow-up from its own
+		// card definition. Only the owner should build the matching HUD card.
+		const UCard* FollowUp = CardSystem ? CardSystem->GetDefaultCard(cardId) : nullptr;
+		if (!FollowUp || FollowUp->classType == FCardClassType::Artifact)
+		{
+			return false;
+		}
+		int32& Copies = RemainingCards.FindOrAdd(cardId);
+		Copies = FMath::Min(Copies + 1, CardSystem->GetMaxDeckAmount(FollowUp->rarity));
+		return true;
+	}
 	if (!CardSystem || deckCards.Num() >= CardSystem->GetDeckSize())
 	{
 		return false;
@@ -401,35 +467,28 @@ bool UCardHolder::RemoveCardFromDeck(int cardIndex)
 
 bool UCardHolder::RemoveCard(UCard* card, ERemoveType removeType)
 {
-	auto holder = GetOwner();
-	auto world = GetWorld();
-
 	if (removeType == ERemoveType::Both || removeType == ERemoveType::FromHand)
 	{
 		auto handIndex = handCards.IndexOfByKey(card);
 		if (handIndex != INDEX_NONE)
 		{
+			ForgetDraw(card);
+			if (AProjectSneakCharacter* Player = Cast<AProjectSneakCharacter>(GetOwner()); Player && IsValid(card))
+			{
+				Player->ForgetRunArtifact(*card);
+			}
 			if (!isLocked)
 			{
-				card->OnCardRemoved(holder, handIndex);
+				card->OnCardRemoved(GetOwner(), handIndex);
 			}
 			handCards.RemoveAt(handIndex);
 			return true;
 		}
 	}
 
-	if (removeType == ERemoveType::Both || removeType == ERemoveType::FromHand)
+	if (removeType == ERemoveType::Both || removeType == ERemoveType::FromDeck)
 	{
-		auto deckIndex = deckCards.IndexOfByKey(card);
-		if (deckIndex != INDEX_NONE)
-		{
-			if (!isLocked)
-			{
-				card->OnCardRemoved(holder, -1);
-			}
-			deckCards.RemoveAt(deckIndex);
-			return true;
-		}
+		return RemoveCardFromDeck(deckCards.IndexOfByKey(card));
 	}
 
 	return false;
