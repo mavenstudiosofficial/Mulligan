@@ -1,8 +1,9 @@
 ﻿#include "PSPlayerState/PSPlayerState.h"
 #include "ProjectSneakCharacter.h"
+#include "PSGameInstance/PSGameInstance_AdvSessions.h"
 #include "PSGameState/ProjectSneakGameStateBase.h"
 #include "Data/LocalProfileSubsystem.h"
-#include "Data/PSSaveGame.h"
+#include "Data/ProfileFile.h"
 #include "Card/CardHolder.h"
 #include "Card/Card.h"
 #include "Engine/DataTable.h"
@@ -96,16 +97,27 @@ namespace
 		}
 		return {};
 	}
-	bool WriteProfile(const FString& Slot, const FPlayerSave& PlayerSave)
+
+	/** Reads a profile and tells the player when it was damaged. */
+	ProfileFile::EReadResult ReadProfile(const APSPlayerState& State, const FString& Slot, FPlayerSave& OutSave)
 	{
-		UPSSaveGame* Save = NewObject<UPSSaveGame>();
-		Save->playerSave = PlayerSave;
-		if (!UGameplayStatics::SaveGameToSlot(Save, Slot, 0))
+		const ProfileFile::EReadResult Result = ProfileFile::Read(Slot, OutSave);
+		if (Result != ProfileFile::EReadResult::Recovered && Result != ProfileFile::EReadResult::Damaged)
 		{
-			UE_LOG(LogTemp, Error, TEXT("Could not write player progression to %s"), *Slot);
-			return false;
+			return Result;
 		}
-		return true;
+		if (Result == ProfileFile::EReadResult::Damaged)
+		{
+			UE_LOG(LogTemp, Error, TEXT("Cannot load existing profile %s. Progression writes blocked."), *Slot);
+		}
+		if (UPSGameInstance_AdvSessions* Sessions = Cast<UPSGameInstance_AdvSessions>(State.GetGameInstance()))
+		{
+			const FText Message = Result == ProfileFile::EReadResult::Recovered
+				? NSLOCTEXT("Profile", "Recovered", "Your save file was damaged, so your last backup was loaded.\nYour newest progress may be missing. The damaged file was kept.")
+				: NSLOCTEXT("Profile", "Damaged", "Your save file is damaged and there is no backup.\nIt has not been changed, and new progress will not be saved to this profile.");
+			Sessions->ShowSessionNotice(Message.ToString());
+		}
+		return Result;
 	}
 
 	bool MakeNewProfile(APSPlayerState& State, FPlayerSave& Save)
@@ -498,7 +510,7 @@ void APSPlayerState::WriteLocalProfile(const FPlayerSave& Save)
 	if (ULocalProfileSubsystem* Profiles = GetLocalProfiles())
 	{
 		const int32 ProfileIndex = Profiles->GetActiveProfile();
-		const bool bSaved = WriteProfile(Profiles->GetProfileSlot(ProfileIndex), Save);
+		const bool bSaved = ProfileFile::Write(Profiles->GetProfileSlot(ProfileIndex), Save);
 		Profiles->OnProfileSaveCompleted.Broadcast(ProfileIndex, bSaved);
 	}
 }
@@ -511,18 +523,12 @@ bool APSPlayerState::ReadLocalProfile(FPlayerSave& OutSave)
 	{
 		return false;
 	}
-	if (!UGameplayStatics::DoesSaveGameExist(Slot, 0))
+	const ProfileFile::EReadResult Result = ReadProfile(*this, Slot, OutSave);
+	if (Result == ProfileFile::EReadResult::Missing)
 	{
 		return MakeNewProfile(*this, OutSave);
 	}
-	const UPSSaveGame* Save = Cast<UPSSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot, 0));
-	if (!Save)
-	{
-		UE_LOG(LogTemp, Error, TEXT("Cannot load existing profile %s. Progression writes blocked."), *Slot);
-		return false;
-	}
-	OutSave = Save->playerSave;
-	return true;
+	return Result != ProfileFile::EReadResult::Damaged;
 }
 
 void APSPlayerState::LoadPlayerData(int /*playerIndex*/)
@@ -554,9 +560,10 @@ bool APSPlayerState::TryRestoreLocalProgress()
 	if (HasLocalProfile(Active))
 	{
 		const FString Slot = Profiles->GetProfileSlot(Active);
-		if (const UPSSaveGame* Save = Cast<UPSSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot, 0)))
+		FPlayerSave Save;
+		if (ReadProfile(*this, Slot, Save) != ProfileFile::EReadResult::Damaged)
 		{
-			PendingPlayerRestore = FPendingPlayerRestore{Save->playerSave, {}};
+			PendingPlayerRestore = FPendingPlayerRestore{MoveTemp(Save), {}};
 			return true;
 		}
 	}
@@ -586,23 +593,18 @@ bool APSPlayerState::SwitchLocalProfile(int32 ProfileIndex)
 		return true;
 	}
 
-	const bool bExistingProfile = UGameplayStatics::DoesSaveGameExist(DestinationSlot, 0);
-	const UPSSaveGame* Destination = bExistingProfile
-		? Cast<UPSSaveGame>(UGameplayStatics::LoadGameFromSlot(DestinationSlot, 0)) : nullptr;
 	FPlayerSave TargetSave;
-	if (Destination)
-	{
-		TargetSave = Destination->playerSave;
-	}
-	else if (bExistingProfile || !MakeNewProfile(*this, TargetSave))
+	const ProfileFile::EReadResult Destination = ReadProfile(*this, DestinationSlot, TargetSave);
+	const bool bNewProfile = Destination == ProfileFile::EReadResult::Missing;
+	if (Destination == ProfileFile::EReadResult::Damaged || (bNewProfile && !MakeNewProfile(*this, TargetSave)))
 	{
 		return false;
 	}
 
 	// Finish the outgoing write before persisting the selection.
 	RefreshPlayerSave();
-	if (!WriteProfile(Profiles->GetProfileSlot(Profiles->GetActiveProfile()), PlayerSave)
-		|| (!Destination && !WriteProfile(DestinationSlot, TargetSave))
+	if (!ProfileFile::Write(Profiles->GetProfileSlot(Profiles->GetActiveProfile()), PlayerSave)
+		|| (bNewProfile && !ProfileFile::Write(DestinationSlot, TargetSave))
 		|| !Profiles->SetActiveProfile(ProfileIndex))
 	{
 		return false;
