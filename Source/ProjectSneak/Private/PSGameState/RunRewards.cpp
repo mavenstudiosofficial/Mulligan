@@ -2,6 +2,8 @@
 
 #include "PSGameInstance/PSGameInstance_AdvSessions.h"
 #include "Algo/AllOf.h"
+#include "Card/Card.h"
+#include "Card/CardSystem.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Interfaces/OnlineIdentityInterface.h"
@@ -105,6 +107,19 @@ namespace
 		return static_cast<int32>(FMath::Clamp<int64>(Value, 0, MAX_int32));
 	}
 
+	int32 GetArtifactGems(const UCard* Card)
+	{
+		// The value printed on the card is authored on its Blueprint.
+		const FIntProperty* Value = Card && Card->classType == FCardClassType::Artifact
+			? FindFProperty<FIntProperty>(Card->GetClass(), TEXT("GemValue")) : nullptr;
+		if (!Value)
+		{
+			UE_LOG(LogTemp, Error, TEXT("Run artifact %s has no gem value to pay."), *GetNameSafe(Card));
+			return 0;
+		}
+		return FMath::Max(0, Value->GetPropertyValue_InContainer(Card));
+	}
+
 	template <typename PropertyType>
 	const PropertyType* FindSummaryField(const UScriptStruct& RowStruct, const TCHAR* AuthoredName)
 	{
@@ -177,6 +192,34 @@ namespace
 
 		Recipient.Controller->ProcessEvent(Function, Values);
 	}
+}
+
+void FRunArtifactBonus::Secure(const FString& CarrierKey, const FGuid& CardId, int32 Gems)
+{
+	if (!Artifacts.Contains(CardId))
+	{
+		Artifacts.Add(CardId, { CarrierKey, FMath::Max(0, Gems) });
+	}
+}
+
+int64 FRunArtifactBonus::GetTotal() const
+{
+	int64 Total = 0;
+	for (const TPair<FGuid, FEntry>& Artifact : Artifacts)
+	{
+		Total += Artifact.Value.Gems;
+	}
+	return Total;
+}
+
+int64 FRunArtifactBonus::GetCarried(const FString& CarrierKey) const
+{
+	int64 Total = 0;
+	for (const TPair<FGuid, FEntry>& Artifact : Artifacts)
+	{
+		Total += Artifact.Value.CarrierKey == CarrierKey ? Artifact.Value.Gems : 0;
+	}
+	return Total;
 }
 
 bool AProjectSneakGameStateBase::IsDungeonRun() const
@@ -281,7 +324,24 @@ bool AProjectSneakGameStateBase::FinalizeRun(EProjectSneakRunEndReason Reason)
 	if (Participants.IsEmpty())
 	{
 		GetWorldTimerManager().ClearTimer(PendingSettlementTimer);
+		RunArtifactBonus.Reset();
 		return false;
+	}
+
+	if (Reason == EProjectSneakRunEndReason::Extraction)
+	{
+		UCardSystem* Cards = GetGameInstance()->GetSubsystem<UCardSystem>();
+		for (const FRunParticipant& Participant : Participants)
+		{
+			if (Participant.bIsDead)
+			{
+				continue;
+			}
+			for (const TPair<FGuid, int32>& Artifact : Participant.Pawn->GetRunArtifactCards())
+			{
+				RunArtifactBonus.Secure(Participant.Key, Artifact.Key, GetArtifactGems(Cards ? Cards->GetDefaultCard(Artifact.Key) : nullptr));
+			}
+		}
 	}
 
 	const double Now = GetWorld()->GetTimeSeconds();
@@ -315,7 +375,9 @@ bool AProjectSneakGameStateBase::FinalizeRun(EProjectSneakRunEndReason Reason)
 	{
 		Participants[Index].DisplayName = SummaryName(SteamPersona(Participants[Index], Steam), Index);
 	}
-	int64 TotalGems = 0;
+	// Artifacts only pay on escape. A wipe or an abandoned run leaves them behind.
+	const bool bPayArtifacts = Reason == EProjectSneakRunEndReason::Extraction;
+	int64 TotalGems = bPayArtifacts ? RunArtifactBonus.GetTotal() : 0;
 	int32 SeatCount = 0;
 	for (const FRunRosterCheckpoint& Seat : RunRoster)
 	{
@@ -328,7 +390,8 @@ bool AProjectSneakGameStateBase::FinalizeRun(EProjectSneakRunEndReason Reason)
 		{
 			Participant->BankedCoins = FMath::Max(0, Seat.Bank);
 			Participant->CoinsCollected = RunCoinContributions.FindRef(Seat.Key);
-			Participant->GemsCollected = FMath::Max(0, Seat.Gems);
+			Participant->GemsCollected = WalletAmount(int64(FMath::Max(0, Seat.Gems))
+				+ (bPayArtifacts ? RunArtifactBonus.GetCarried(Seat.Key) : 0));
 			Participant->bIsDead |= Seat.bDead;
 			Participant->ShareIndex = Seat.bEligible ? SeatCount : INDEX_NONE;
 		}
@@ -359,6 +422,43 @@ bool FRunSummaryNameTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Keep Steam persona"), SummaryName(TEXT("The Bell Keeper"), 0), FString(TEXT("The Bell Keeper")));
 	TestEqual(TEXT("Offline seat"), SummaryName(TEXT("  "), 0), FString(TEXT("Player 1")));
 	TestEqual(TEXT("Unresolved second seat"), SummaryName(TEXT("[unknown]"), 1), FString(TEXT("Player 2")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRunArtifactBonusTest, "MulliganKeep.Multiplayer.RunRewards.Artifacts",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FRunArtifactBonusTest::RunTest(const FString& Parameters)
+{
+	const TPair<const TCHAR*, int32> Advertised[] = {
+		{ TEXT("/Game/ProjectSneak/Blueprints/Cards/BP_ArtifactCard.BP_ArtifactCard_C"), 8 },
+		{ TEXT("/Game/ProjectSneak/Blueprints/Cards/BP_ArtifactCard_Floor2.BP_ArtifactCard_Floor2_C"), 20 },
+		{ TEXT("/Game/ProjectSneak/Blueprints/Cards/BP_ArtifactCard_Floor3.BP_ArtifactCard_Floor3_C"), 32 }
+	};
+	FRunArtifactBonus Bonus;
+	TestEqual(TEXT("Escaping without an artifact pays no bonus"), Bonus.GetTotal(), int64(0));
+	for (const TPair<const TCHAR*, int32>& Artifact : Advertised)
+	{
+		const UClass* Class = LoadClass<UCard>(nullptr, Artifact.Key);
+		if (!TestNotNull(Artifact.Key, Class))
+		{
+			return false;
+		}
+		const UCard* Card = Class->GetDefaultObject<UCard>();
+		TestEqual(FString::Printf(TEXT("%s pays the value printed on the card"), *Card->name.ToString()), GetArtifactGems(Card), Artifact.Value);
+		TestTrue(TEXT("The printed text names the same value"), Card->description.ToString().Contains(FString::FromInt(Artifact.Value)));
+	}
+
+	const FGuid Bell = FGuid::NewGuid();
+	Bonus.Secure(TEXT("Carrier"), Bell, 8);
+	Bonus.Secure(TEXT("Carrier"), Bell, 8);
+	Bonus.Secure(TEXT("Friend"), Bell, 8);
+	TestEqual(TEXT("Settlement retries and handoffs pay one artifact once"), Bonus.GetTotal(), int64(8));
+	TestEqual(TEXT("The summary credits the player who carried it out"), Bonus.GetCarried(TEXT("Carrier")), int64(8));
+	TestEqual(TEXT("Nobody else is credited"), Bonus.GetCarried(TEXT("Friend")), int64(0));
+	TestEqual(TEXT("Two living players split loot and bonus evenly"), GetShare(6 + Bonus.GetTotal(), 2, 1, false), int64(7));
+	Bonus.Secure(TEXT("Friend"), FGuid::NewGuid(), 20);
+	TestEqual(TEXT("A second artifact adds its own value"), Bonus.GetTotal(), int64(28));
 	return true;
 }
 

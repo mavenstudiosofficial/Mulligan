@@ -6,6 +6,24 @@
 class APSPlayerState;
 class AProjectSneakCharacter;
 
+// Gem value of the artifacts carried out of a run. Secured when extraction is
+// requested, so waiting for a reconnect can neither lose the bonus nor pay it twice.
+struct FRunArtifactBonus
+{
+	void Secure(const FString& CarrierKey, const FGuid& CardId, int32 Gems);
+	int64 GetTotal() const;
+	int64 GetCarried(const FString& CarrierKey) const;
+	void Reset() { Artifacts.Reset(); }
+
+private:
+	struct FEntry
+	{
+		FString CarrierKey;
+		int32 Gems = 0;
+	};
+	TMap<FGuid, FEntry> Artifacts;
+};
+
 // Authoritative, retained for the duration of one dungeon. Array position fixes
 // which original seat receives a remainder even when controllers are replaced.
 struct FRunRosterCheckpoint

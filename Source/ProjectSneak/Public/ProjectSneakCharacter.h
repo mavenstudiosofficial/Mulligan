@@ -247,6 +247,7 @@ public:
 	bool CanExtractWithRunArtifact() const;
 
 	bool ForgetRunArtifact(const UCard& Card);
+	const TMap<FGuid, int32>& GetRunArtifactCards() const { return RunArtifactCards; }
 
 	UFUNCTION(BlueprintCallable, Category = "Currency")
 	void ChangeKeyCount(int32 AdditionalCount);

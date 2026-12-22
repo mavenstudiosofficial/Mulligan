@@ -228,6 +228,7 @@ private:
 	void LockRunRoster();
 	TMap<FString, int64> RunCoinContributions;
 	int64 RunCoinPot = 0;
+	FRunArtifactBonus RunArtifactBonus;
 
 	static constexpr float NoiseBroadcastIntervalSeconds = 0.240f;
 
