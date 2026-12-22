@@ -16,6 +16,7 @@ protected:
 private:
 	void ConfigureLayout();
 	void BindDisplayModeSelection();
+	void AddCurrentResolution();
 
 	UFUNCTION()
 	void OnDisplayModeSelected(FString SelectedItem, ESelectInfo::Type SelectionType);

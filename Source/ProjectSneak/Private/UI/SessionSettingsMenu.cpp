@@ -122,6 +122,7 @@ void USessionSettingsMenu::NativeConstruct()
 	{
 		FillCanvas(*CanvasSlot, FMargin(0.f));
 	}
+	AddCurrentResolution();
 	Super::NativeConstruct();
 	BindDisplayModeSelection();
 }
